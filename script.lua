@@ -93,7 +93,7 @@ screenGui.Parent = PlayerGui
 local statusFrame = Instance.new("Frame")
 statusFrame.Name = "StatusFrame"
 statusFrame.AnchorPoint = Vector2.new(0.5, 0)
-statusFrame.Size = UDim2.new(0, 380, 0, 90)
+statusFrame.Size = UDim2.new(0, 360, 0, 84)
 statusFrame.Position = UDim2.new(0.5, 0, 0, 16)
 statusFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 statusFrame.BorderSizePixel = 0
@@ -194,7 +194,7 @@ local function updateUI(statusText, borderColor)
 	end
 
 	local height = math.max(44, lineCount * 18 + 14)
-	statusFrame.Size = UDim2.new(0, math.min(math.ceil(maxLineWidth) + 28, 1000), 0, height)
+	statusFrame.Size = UDim2.new(0, math.min(math.ceil(maxLineWidth) + 28, 980), 0, height)
 	border.Color = borderColor
 end
 
@@ -206,54 +206,38 @@ local function formatNum(n)
 	return s
 end
 
-local function isGuiVisible(obj)
-	local cur = obj
-	while cur and cur ~= PlayerGui do
-		if cur:IsA("GuiObject") and not cur.Visible then
-			return false
-		end
-		cur = cur.Parent
-	end
-	return true
-end
-
-local function getTradeFrame()
+local function isTradeWindowVisible()
 	local tradeApp = PlayerGui:FindFirstChild("TradeApp")
 	if not tradeApp then
-		return nil
+		return false
 	end
 	local frame = tradeApp:FindFirstChild("Frame")
-	if frame and frame:IsA("GuiObject") and isGuiVisible(frame) then
-		return frame
+	if frame and frame:IsA("GuiObject") then
+		return frame.Visible
 	end
-	for _, desc in ipairs(tradeApp:GetDescendants()) do
-		if desc:IsA("GuiObject") and desc.Visible and (desc.Name == "NegotiationFrame" or desc.Name == "YouFrame" or desc.Name == "PartnerFrame") then
-			return desc
-		end
-	end
-	return nil
+	return false
 end
 
-local mySessionItems = {}
-local theirSessionItems = {}
-local processedLines = {}
-local wasActive = false
-local lastFoundLine = "нет"
+local myItems = {}
+local theirItems = {}
+local seenEventKeys = {}
+local wasTradeOpen = false
+local lastChatEvent = "нет"
 
-local function resetSession()
-	mySessionItems = {}
-	theirSessionItems = {}
-	processedLines = {}
-	lastFoundLine = "нет"
+local function resetTradeState()
+	myItems = {}
+	theirItems = {}
+	seenEventKeys = {}
+	lastChatEvent = "нет"
 end
 
-local function isMeActor(actor)
+local function isMe(actor)
 	local low = string.lower(trim(actor))
 	return low == string.lower(LocalPlayer.Name) or low == string.lower(LocalPlayer.DisplayName)
 end
 
-local function handleLine(rawText)
-	local clean = stripRichText(rawText)
+local function processChatLine(rawLine, indexCounter)
+	local clean = stripRichText(rawLine)
 	if clean == "" or string.sub(clean, 1, 1) == "*" then
 		return
 	end
@@ -262,18 +246,18 @@ local function handleLine(rawText)
 	if actor and action and item then
 		local cleanActor = trim(actor)
 		local cleanItem = trim(item)
-		local lineKey = string.lower(cleanActor) .. "|" .. action .. "|" .. string.lower(cleanItem)
-		if not processedLines[lineKey] then
-			processedLines[lineKey] = true
-			lastFoundLine = cleanActor .. " " .. action .. " " .. cleanItem
+		local key = tostring(indexCounter) .. ":" .. string.lower(cleanActor) .. ":" .. action .. ":" .. string.lower(cleanItem)
+		if not seenEventKeys[key] then
+			seenEventKeys[key] = true
+			lastChatEvent = cleanActor .. " " .. action .. " " .. cleanItem
 
-			local targetList = isMeActor(cleanActor) and mySessionItems or theirSessionItems
+			local list = isMe(cleanActor) and myItems or theirItems
 			if action == "added" then
-				table.insert(targetList, cleanItem)
+				table.insert(list, cleanItem)
 			elseif action == "removed" then
-				for i = #targetList, 1, -1 do
-					if string.lower(targetList[i]) == string.lower(cleanItem) then
-						table.remove(targetList, i)
+				for i = #list, 1, -1 do
+					if string.lower(list[i]) == string.lower(cleanItem) then
+						table.remove(list, i)
 						break
 					end
 				end
@@ -282,59 +266,15 @@ local function handleLine(rawText)
 	end
 end
 
-local function scanAllTexts()
+local function readTradeChat()
+	local idx = 0
 	for _, desc in ipairs(PlayerGui:GetDescendants()) do
 		if desc ~= statusFrame and desc ~= label and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
 			local txt = desc.Text
 			if type(txt) == "string" and txt ~= "" then
 				for part in string.gmatch(txt .. "\n", "(.-)\n") do
-					handleLine(part)
-				end
-			end
-		end
-	end
-end
-
-local function collectSlotItems(tradeFrame, myItems, theirItems)
-	local neg = tradeFrame:FindFirstChild("NegotiationFrame", true) or tradeFrame
-	local centerX = neg.AbsolutePosition.X + neg.AbsoluteSize.X * 0.5
-	local existing = {}
-
-	for _, n in ipairs(myItems) do
-		existing["me:" .. string.lower(n)] = true
-	end
-	for _, n in ipairs(theirItems) do
-		existing["them:" .. string.lower(n)] = true
-	end
-
-	for _, desc in ipairs(neg:GetDescendants()) do
-		if desc ~= statusFrame and desc ~= label and isGuiVisible(desc) then
-			local candidates = { trim(desc.Name) }
-			if desc:IsA("TextLabel") or desc:IsA("TextButton") then
-				table.insert(candidates, stripRichText(desc.Text))
-			end
-			for _, attrVal in pairs(desc:GetAttributes()) do
-				if type(attrVal) == "string" then
-					table.insert(candidates, trim(attrVal))
-				end
-			end
-
-			local midX = desc:IsA("GuiObject") and (desc.AbsolutePosition.X + desc.AbsoluteSize.X * 0.5) or centerX
-			local isLeft = midX < centerX
-			local sidePrefix = isLeft and "me:" or "them:"
-
-			for _, cand in ipairs(candidates) do
-				local lowCand = string.lower(cand)
-				if lowCand ~= "" and VALUES[lowCand] then
-					local key = sidePrefix .. lowCand
-					if not existing[key] then
-						existing[key] = true
-						if isLeft then
-							table.insert(myItems, cand)
-						else
-							table.insert(theirItems, cand)
-						end
-					end
+					idx += 1
+					processChatLine(part, idx)
 				end
 			end
 		end
@@ -373,34 +313,22 @@ local function sumItems(list)
 end
 
 local function checkTrade()
-	local frame = getTradeFrame()
-	if not frame then
-		if wasActive then
-			wasActive = false
-			resetSession()
+	if not isTradeWindowVisible() then
+		if wasTradeOpen then
+			wasTradeOpen = false
+			resetTradeState()
 		end
 		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
 	end
 
-	wasActive = true
-	scanAllTexts()
+	wasTradeOpen = true
+	readTradeChat()
 
-	local myItems = {}
-	local theirItems = {}
-	for _, n in ipairs(mySessionItems) do
-		table.insert(myItems, n)
-	end
-	for _, n in ipairs(theirSessionItems) do
-		table.insert(theirItems, n)
-	end
+	local totalCount = #myItems + #theirItems
+	local countLine = string.format("По чату: Ты %d | Он %d (%s)", #myItems, #theirItems, DB_STATUS)
 
-	collectSlotItems(frame, myItems, theirItems)
-
-	local totalItems = #myItems + #theirItems
-	local countLine = string.format("Предметов: Ты %d | Он %d (%s)", #myItems, #theirItems, DB_STATUS)
-
-	if totalItems == 0 then
-		return "Трейд открыт (ожидание петов...)\nЛог: " .. lastFoundLine .. "\n" .. countLine, Color3.fromRGB(255, 200, 60)
+	if totalCount == 0 then
+		return "Трейд открыт (ждём сообщения в чате...)\n" .. countLine, Color3.fromRGB(255, 200, 60)
 	end
 
 	local myVal, myUnknown = sumItems(myItems)
@@ -435,7 +363,7 @@ task.spawn(function()
 		if ok then
 			updateUI(text, color)
 		else
-			updateUI("Ошибка чтения трейда\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
+			updateUI("Ошибка чтения чата\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
 		end
 		task.wait(0.5)
 	end
