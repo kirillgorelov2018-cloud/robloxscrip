@@ -1,5 +1,7 @@
 local Players = game:GetService("Players")
 local TextService = game:GetService("TextService")
+local HttpService = game:GetService("HttpService")
+local UserInputService = game:GetService("UserInputService")
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
@@ -9,108 +11,58 @@ end
 
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- Расширенная база ценностей (ориентир: Frost Dragon = 100)
--- Добавляй новых петов строго в нижнем регистре: ["имя пета"] = число
+-- Резервная база (сработает, если values.json недоступен)
 local VALUES = {
-	-- Топ-тир / Легендарные / Высокий спрос
 	["bat dragon"] = 298,
 	["shadow dragon"] = 217,
 	["giraffe"] = 148,
 	["frost dragon"] = 100,
 	["owl"] = 78,
-	["giant panda"] = 70,
-	["blazing lion"] = 64,
 	["parrot"] = 62,
-	["cryptid"] = 55,
-	["balloon unicorn"] = 54,
 	["crow"] = 56,
-	["african wild dog"] = 50,
-	["haetae"] = 48,
-	["orchid butterfly"] = 39,
-	["undead jousting horse"] = 37,
-	["mermicorn"] = 9.1,
-	["fairy bat dragon"] = 8.7,
-	["turtle"] = 8.4,
-	["strawberry tortle"] = 8.0,
-	["tortoiseshell guinea pig"] = 8.0,
-	["royal mistletroll"] = 8.0,
-	["siamese cat"] = 7.6,
-	["bush elephant"] = 7.3,
-	["alpaca"] = 7.3,
-	["flamingo"] = 6.9,
-	["candyfloss chick"] = 6.9,
-	["tio de nadal"] = 6.5,
-	["caterpillar"] = 6.5,
-	["kangaroo"] = 6.5,
-	["mechapup"] = 6.2,
-	["frost unicorn"] = 6.2,
-	["black-chested pheasant"] = 5.8,
-	["strawberry shortcake bat dragon"] = 5.5,
-	["chocolate chip bat dragon"] = 5.0,
 	["arctic reindeer"] = 18.0,
 	["cow"] = 10.5,
-	["crocodile"] = 7.5,
-	["lion"] = 7.0,
-	["sugar glider"] = 4.5,
-	["blue dog"] = 6.0,
-	["ring tailed lemur"] = 3.2,
-	["fallow deer"] = 1.6,
-	["dragonfruit fox"] = 2.2,
-	["groundhog"] = 2.8,
-	["t-rex"] = 1.4,
-	["winged horse"] = 1.3,
-	["axolotl"] = 1.2,
-	["pirate hermit crab"] = 1.5,
-
-	-- Классические и популярные петы
+	["turtle"] = 8.4,
+	["kangaroo"] = 6.5,
+	["strawberry shortcake bat dragon"] = 5.5,
+	["chocolate chip bat dragon"] = 5.0,
 	["unicorn"] = 1.5,
 	["dragon"] = 0.8,
-	["ancient dragon"] = 0.9,
-	["cerberus"] = 1.0,
-	["griffin"] = 0.6,
-	["king bee"] = 1.1,
-	["queen bee"] = 2.5,
-	["golden penguin"] = 1.0,
-	["diamond dragon"] = 1.5,
-	["diamond unicorn"] = 2.2,
-	["goldhorn"] = 1.1,
-	["phoenix"] = 1.8,
-	["lavadragon"] = 2.4,
-	["dancing dragon"] = 2.1,
-	["chameleon"] = 1.9,
-	["squid"] = 1.7,
-	["ssbd"] = 5.5,
-	["ccbd"] = 5.0,
-	["fbd"] = 8.7,
-	["frog"] = 0.7,
-	["koala"] = 0.8,
-	["bee"] = 0.5,
-	["penguin"] = 0.5,
-	["panda"] = 0.7,
-	["sloth"] = 0.6,
-	["shiba inu"] = 0.4,
-	["red panda"] = 0.4,
-	["emu"] = 0.4,
-	["kelpie"] = 0.4,
-	["bunny"] = 0.3,
-	["rabbit"] = 0.3,
-	["ox"] = 0.3,
-	["lunar ox"] = 0.4,
-	["metal ox"] = 0.6,
-	["tiger"] = 0.3,
-	["cat"] = 0.1,
-	["dog"] = 0.1,
-	["mouse"] = 0.1,
-	["ant"] = 0.1,
-	["poodle"] = 0.15,
-	["donkey"] = 0.15,
-
-	-- Зелья и популярные айтемы
 	["ride potion"] = 1.2,
 	["fly potion"] = 1.9,
-	["pet certificate"] = 3.5,
-	["age up potion"] = 0.4,
 }
+
+-- Ссылка на твой JSON-файл со всеми петами
+local VALUES_URL = "https://raw.githubusercontent.com/kirillgorelov2018-cloud/robloxscrip/refs/heads/main/values.json?v=" .. tostring(os.time())
+
+local function loadAllValues()
+	local ok, rawData = pcall(function()
+		return game:HttpGet(VALUES_URL)
+	end)
+
+	if ok and type(rawData) == "string" and rawData ~= "" then
+		local decodeOk, parsed = pcall(function()
+			return HttpService:JSONDecode(rawData)
+		end)
+
+		if decodeOk and type(parsed) == "table" then
+			local count = 0
+			for petName, price in pairs(parsed) do
+				if type(petName) == "string" and type(price) == "number" then
+					VALUES[string.lower(petName)] = price
+					count += 1
+				end
+			end
+			print("[TradeCheck] Загружено петов из базы:", count)
+			return true
+		end
+	end
+
+	warn("[TradeCheck] Не удалось загрузить values.json, используется резервная база.")
+	return false
+end
+
+loadAllValues()
 
 -- Удаляем старый GUI при повторном запуске
 local existingGui = PlayerGui:FindFirstChild("AdoptMe_TradeValueCheck")
@@ -118,21 +70,23 @@ if existingGui then
 	existingGui:Destroy()
 end
 
--- Инициализация GUI
+-- Инициализация GUI (поверх игрового интерфейса, сверху по центру)
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "AdoptMe_TradeValueCheck"
 screenGui.ResetOnSpawn = false
 screenGui.IgnoreGuiInset = true
+screenGui.DisplayOrder = 999
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = PlayerGui
 
 local statusFrame = Instance.new("Frame")
 statusFrame.Name = "StatusFrame"
-statusFrame.AnchorPoint = Vector2.new(1, 0)
-statusFrame.Size = UDim2.new(0, 240, 0, 56)
-statusFrame.Position = UDim2.new(1, -20, 0, 20)
+statusFrame.AnchorPoint = Vector2.new(0.5, 0)
+statusFrame.Size = UDim2.new(0, 250, 0, 56)
+statusFrame.Position = UDim2.new(0.5, 0, 0, 16)
 statusFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 statusFrame.BorderSizePixel = 0
+statusFrame.Active = true
 statusFrame.Parent = screenGui
 
 local corner = Instance.new("UICorner")
@@ -163,6 +117,46 @@ label.Text = "Трейд: не активен"
 label.TextXAlignment = Enum.TextXAlignment.Left
 label.TextYAlignment = Enum.TextYAlignment.Center
 label.Parent = statusFrame
+
+-- Перетаскивание плашки мышкой (или пальцем)
+do
+	local dragging = false
+	local dragInput = nil
+	local dragStart = nil
+	local startPos = nil
+
+	statusFrame.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = statusFrame.Position
+
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	statusFrame.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			local delta = input.Position - dragStart
+			statusFrame.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
 
 local lastText = ""
 local lastColor = nil
@@ -209,13 +203,17 @@ local function getActiveTradeFrame()
 end
 
 local function getItemValue(rawName, container)
+	if not rawName or rawName == "" then
+		return 0, false
+	end
+
 	local cleanName = string.lower(rawName)
 	cleanName = string.gsub(cleanName, "^%s+", "")
 	cleanName = string.gsub(cleanName, "%s+$", "")
 
 	local baseValue = VALUES[cleanName]
 	if not baseValue then
-		return 0
+		return 0, false
 	end
 
 	local multiplier = 1
@@ -235,37 +233,74 @@ local function getItemValue(rawName, container)
 		end
 	end
 
-	return baseValue * multiplier + bonus
+	return baseValue * multiplier + bonus, true
+end
+
+local function isSlotOccupied(slot)
+	for _, desc in ipairs(slot:GetDescendants()) do
+		if desc:IsA("ImageLabel") and desc.Visible and desc.Image ~= "" then
+			return true
+		end
+	end
+	local attrName = slot:GetAttribute("ItemName") or slot:GetAttribute("PetName")
+	if typeof(attrName) == "string" and attrName ~= "" then
+		return true
+	end
+	return false
 end
 
 local function calculateSideValue(sideContainer)
 	if not sideContainer then
-		return 0
+		return 0, 0, {}
 	end
 
 	local total = 0
+	local knownCount = 0
+	local unknownItems = {}
+
 	for _, slot in ipairs(sideContainer:GetChildren()) do
-		if slot:IsA("GuiObject") and slot.Visible then
-			local itemName = slot.Name
+		if slot:IsA("GuiObject") and slot.Visible and isSlotOccupied(slot) then
+			local itemName = nil
+
 			local attrName = slot:GetAttribute("ItemName") or slot:GetAttribute("PetName")
 			if typeof(attrName) == "string" and attrName ~= "" then
 				itemName = attrName
 			else
 				for _, child in ipairs(slot:GetDescendants()) do
 					if child:IsA("TextLabel") and child.Visible and #child.Text > 1 then
-						if VALUES[string.lower(child.Text)] then
+						local candidate = string.lower(child.Text)
+						if VALUES[candidate] then
 							itemName = child.Text
 							break
 						end
 					end
 				end
+
+				if not itemName then
+					if not string.match(string.lower(slot.Name), "^item%d*$") and not string.match(string.lower(slot.Name), "^slot%d*$") then
+						itemName = slot.Name
+					else
+						for _, child in ipairs(slot:GetDescendants()) do
+							if child:IsA("TextLabel") and child.Visible and #child.Text > 2 then
+								itemName = child.Text
+								break
+							end
+						end
+					end
+				end
 			end
 
-			total += getItemValue(itemName, slot)
+			local val, isKnown = getItemValue(itemName, slot)
+			if isKnown then
+				total += val
+				knownCount += 1
+			else
+				table.insert(unknownItems, itemName or "Неизвестный предмет")
+			end
 		end
 	end
 
-	return math.floor(total * 10 + 0.5) / 10
+	return math.floor(total * 10 + 0.5) / 10, knownCount, unknownItems
 end
 
 local function findOfferContainers(tradeFrame)
@@ -292,15 +327,27 @@ local function checkTrade()
 	end
 
 	local myOffer, theirOffer = findOfferContainers(tradeFrame)
-	local myVal = calculateSideValue(myOffer)
-	local theirVal = calculateSideValue(theirOffer)
+	local myVal, myKnown, myUnknown = calculateSideValue(myOffer)
+	local theirVal, theirKnown, theirUnknown = calculateSideValue(theirOffer)
 
-	if myVal == 0 and theirVal == 0 then
+	local totalUnknown = #myUnknown + #theirUnknown
+
+	if myKnown == 0 and theirKnown == 0 and totalUnknown == 0 then
 		return "Трейд открыт (ожидание петов...)", Color3.fromRGB(255, 200, 60)
 	end
 
 	local diff = math.floor((theirVal - myVal) * 10 + 0.5) / 10
 	local infoLine = string.format("Ты: %.1f | Он: %.1f", myVal, theirVal)
+
+	if totalUnknown > 0 then
+		local firstUnknown = myUnknown[1] or theirUnknown[1] or "?"
+		return string.format(
+			"⚠️ Есть пет не из базы (%d шт.): %s\n%s (неполный расчёт)",
+			totalUnknown,
+			firstUnknown,
+			infoLine
+		), Color3.fromRGB(255, 165, 0)
+	end
 
 	if theirVal > myVal then
 		return string.format("Трейд: В ОКУПЕ (+%.1f)\n%s", diff, infoLine), Color3.fromRGB(0, 255, 127)
