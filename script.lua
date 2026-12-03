@@ -230,7 +230,26 @@ local function getNegotiationFrame()
 	return frame
 end
 
-local function isSystemOrUiLabel(txt)
+local function isPlayerName(txt, partnerName)
+	local lower = string.lower(trim(txt))
+	if lower == "" then
+		return false
+	end
+	if lower == string.lower(LocalPlayer.Name) or lower == string.lower(LocalPlayer.DisplayName) then
+		return true
+	end
+	if partnerName and lower == string.lower(partnerName) then
+		return true
+	end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if lower == string.lower(plr.Name) or lower == string.lower(plr.DisplayName) then
+			return true
+		end
+	end
+	return false
+end
+
+local function isSystemOrUiLabel(txt, partnerName)
 	local t = trim(txt)
 	local lower = string.lower(t)
 	if t == "" or t == "+" or t == "..." or t == "…" or string.match(t, "^%d+$") then
@@ -242,15 +261,18 @@ local function isSystemOrUiLabel(txt)
 	if string.find(lower, "added ", 1, true) or string.find(lower, "removed ", 1, true) then
 		return true
 	end
+	if isPlayerName(t, partnerName) then
+		return true
+	end
 	return false
 end
 
-local function extractNameFromObject(obj)
+local function extractNameFromObject(obj, partnerName)
 	for _, attr in ipairs({ "ItemName", "PetName", "Name", "Kind", "Id" }) do
 		local val = obj:GetAttribute(attr)
 		if typeof(val) == "string" and trim(val) ~= "" then
 			local cleaned = trim(val)
-			if VALUES[string.lower(cleaned)] then
+			if not isPlayerName(cleaned, partnerName) and VALUES[string.lower(cleaned)] then
 				return cleaned
 			end
 		end
@@ -259,7 +281,7 @@ local function extractNameFromObject(obj)
 	for _, desc in ipairs(obj:GetDescendants()) do
 		if isGuiVisible(desc) and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
 			local cleaned = trim(desc.Text)
-			if not isSystemOrUiLabel(cleaned) and VALUES[string.lower(cleaned)] then
+			if not isSystemOrUiLabel(cleaned, partnerName) and VALUES[string.lower(cleaned)] then
 				return cleaned
 			end
 		end
@@ -269,7 +291,7 @@ local function extractNameFromObject(obj)
 		if isGuiVisible(desc) and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
 			local cleaned = trim(desc.Text)
 			local upper = string.upper(cleaned)
-			if not isSystemOrUiLabel(cleaned) and #cleaned > 1
+			if not isSystemOrUiLabel(cleaned, partnerName) and #cleaned > 1
 				and upper ~= "M" and upper ~= "N" and upper ~= "F" and upper ~= "R"
 				and upper ~= "MEGA" and upper ~= "NEON" and upper ~= "FLY" and upper ~= "RIDE"
 			then
@@ -314,7 +336,34 @@ local function getItemPrice(rawName, scope)
 	return base * mult + bonus, true
 end
 
-local function collectSideItems(negFrame, isRightSide)
+local function detectPartnerName(tradeRoot)
+	for _, desc in ipairs(tradeRoot:GetDescendants()) do
+		if isGuiVisible(desc) and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
+			local txt = trim(desc.Text)
+			local actor = string.match(txt, "^(.-)%s+added%s+.+%.$")
+			if actor and string.lower(trim(actor)) ~= string.lower(LocalPlayer.Name) then
+				return trim(actor)
+			end
+		end
+	end
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			for _, desc in ipairs(tradeRoot:GetDescendants()) do
+				if isGuiVisible(desc) and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
+					local lower = string.lower(trim(desc.Text))
+					if lower == string.lower(plr.Name) or lower == string.lower(plr.DisplayName) then
+						return plr.Name
+					end
+				end
+			end
+		end
+	end
+
+	return nil
+end
+
+local function collectSideItems(negFrame, isRightSide, partnerName)
 	local centerX = negFrame.AbsolutePosition.X + negFrame.AbsoluteSize.X * 0.5
 	local items = {}
 	local seen = {}
@@ -326,7 +375,7 @@ local function collectSideItems(negFrame, isRightSide)
 				local midX = desc.AbsolutePosition.X + desc.AbsoluteSize.X * 0.5
 				local onRight = midX >= centerX
 				if onRight == isRightSide then
-					local foundName = extractNameFromObject(desc)
+					local foundName = extractNameFromObject(desc, partnerName)
 					if foundName then
 						local key = string.lower(foundName) .. "@" .. tostring(math.floor(desc.AbsolutePosition.X)) .. ":" .. tostring(math.floor(desc.AbsolutePosition.Y))
 						if not seen[key] then
@@ -347,7 +396,7 @@ local function collectSideItems(negFrame, isRightSide)
 	return items
 end
 
-local function collectChatItems(tradeRoot, myPlayerName, partnerName)
+local function collectChatItems(tradeRoot, partnerName)
 	local myItems = {}
 	local theirItems = {}
 
@@ -361,7 +410,7 @@ local function collectChatItems(tradeRoot, myPlayerName, partnerName)
 				local price, known = getItemPrice(cleanItem, tradeRoot)
 				local entry = { name = cleanItem, price = price, known = known }
 
-				if myPlayerName and cleanActor == string.lower(myPlayerName) then
+				if cleanActor == string.lower(LocalPlayer.Name) or cleanActor == string.lower(LocalPlayer.DisplayName) then
 					table.insert(myItems, entry)
 				elseif partnerName and cleanActor == string.lower(partnerName) then
 					table.insert(theirItems, entry)
@@ -394,11 +443,14 @@ local function checkTrade()
 		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
 	end
 
-	local myItems = collectSideItems(negFrame, false)
-	local theirItems = collectSideItems(negFrame, true)
+	local tradeRoot = negFrame.Parent or negFrame
+	local partnerName = detectPartnerName(tradeRoot)
+
+	local myItems = collectSideItems(negFrame, false, partnerName)
+	local theirItems = collectSideItems(negFrame, true, partnerName)
 
 	if #myItems == 0 and #theirItems == 0 then
-		local chatMy, chatTheir = collectChatItems(negFrame.Parent or negFrame, LocalPlayer.Name, nil)
+		local chatMy, chatTheir = collectChatItems(tradeRoot, partnerName)
 		if #chatMy > 0 or #chatTheir > 0 then
 			myItems = chatMy
 			theirItems = chatTheir
