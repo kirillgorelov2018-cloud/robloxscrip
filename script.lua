@@ -11,28 +11,9 @@ end
 
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local VALUES = {
-	["bat dragon"] = 298,
-	["shadow dragon"] = 217,
-	["giraffe"] = 148,
-	["frost dragon"] = 100,
-	["owl"] = 78,
-	["parrot"] = 62,
-	["crow"] = 56,
-	["arctic reindeer"] = 18.0,
-	["cow"] = 10.5,
-	["turtle"] = 8.4,
-	["kangaroo"] = 6.5,
-	["strawberry shortcake bat dragon"] = 5.5,
-	["chocolate chip bat dragon"] = 5.0,
-	["unicorn"] = 1.5,
-	["dragon"] = 0.8,
-	["ride potion"] = 1.2,
-	["fly potion"] = 1.9,
-}
-
+local VALUES = {}
 local VALUES_URL = "https://raw.githubusercontent.com/kirillgorelov2018-cloud/robloxscrip/refs/heads/main/values.json?v=" .. tostring(os.time())
-local DB_STATUS = "База: резерв (17)"
+local DB_STATUS = "База: не загружена"
 
 local function trim(s)
 	if type(s) ~= "string" then
@@ -64,7 +45,7 @@ local function loadAllValues()
 		end
 	end
 
-	DB_STATUS = "База: ОШИБКА JSON (резерв)"
+	DB_STATUS = "База: ОШИБКА JSON"
 	return false
 end
 
@@ -86,7 +67,7 @@ screenGui.Parent = PlayerGui
 local statusFrame = Instance.new("Frame")
 statusFrame.Name = "StatusFrame"
 statusFrame.AnchorPoint = Vector2.new(0.5, 0)
-statusFrame.Size = UDim2.new(0, 320, 0, 72)
+statusFrame.Size = UDim2.new(0, 340, 0, 80)
 statusFrame.Position = UDim2.new(0.5, 0, 0, 16)
 statusFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 statusFrame.BorderSizePixel = 0
@@ -187,7 +168,7 @@ local function updateUI(statusText, borderColor)
 	end
 
 	local height = math.max(44, lineCount * 18 + 14)
-	statusFrame.Size = UDim2.new(0, math.min(math.ceil(maxLineWidth) + 28, 940), 0, height)
+	statusFrame.Size = UDim2.new(0, math.min(math.ceil(maxLineWidth) + 28, 960), 0, height)
 	border.Color = borderColor
 end
 
@@ -202,7 +183,7 @@ local function isGuiVisible(obj)
 	return true
 end
 
-local function inspectTrade()
+local function scanSlotsDeep()
 	local tradeApp = PlayerGui:FindFirstChild("TradeApp")
 	if not tradeApp then
 		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
@@ -213,50 +194,37 @@ local function inspectTrade()
 		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
 	end
 
-	local addedLogs = {}
-	local slotHints = {}
-	local nonPlayerTexts = {}
+	local neg = frame:FindFirstChild("NegotiationFrame", true) or frame
+	local imgInfo = {}
+	local childNames = {}
 
-	for _, desc in ipairs(frame:GetDescendants()) do
+	for _, desc in ipairs(neg:GetDescendants()) do
 		if desc ~= statusFrame and desc ~= label and isGuiVisible(desc) then
-			for attrName, attrVal in pairs(desc:GetAttributes()) do
-				if typeof(attrVal) == "string" and trim(attrVal) ~= "" and #slotHints < 4 then
-					table.insert(slotHints, desc.Name .. "." .. attrName .. "=" .. trim(attrVal))
+			if (desc:IsA("ImageLabel") or desc:IsA("ImageButton")) and desc.Image ~= "" then
+				if #imgInfo < 4 then
+					table.insert(imgInfo, desc.Name .. "=" .. tostring(desc.Image))
 				end
-			end
-
-			if desc:IsA("TextLabel") or desc:IsA("TextButton") then
-				local t = trim(desc.Text)
-				if string.find(string.lower(t), " added ", 1, true) then
-					if #addedLogs < 3 then
-						table.insert(addedLogs, t)
-					end
-				elseif t ~= "" and t ~= "+" and t ~= "..." and t ~= "…" and t ~= "TRADE" and t ~= "Decline"
-					and not string.find(t, "Accept", 1, true) and not string.match(t, "^%d+$")
-					and string.lower(t) ~= string.lower(LocalPlayer.Name) and string.lower(t) ~= string.lower(LocalPlayer.DisplayName)
-				then
-					if #nonPlayerTexts < 4 then
-						table.insert(nonPlayerTexts, desc.Name .. ":" .. t)
-					end
+			elseif desc:IsA("GuiObject") and #childNames < 6 then
+				local n = desc.Name
+				if n ~= "Body" and n ~= "NegotiationFrame" and n ~= "UIListLayout" and n ~= "UIGridLayout" and n ~= "UIPadding" then
+					table.insert(childNames, n)
 				end
 			end
 		end
 	end
 
-	local line1 = "Added: " .. ((#addedLogs > 0 and table.concat(addedLogs, " | ")) or "нет")
-	local line2 = "Texts: " .. ((#nonPlayerTexts > 0 and table.concat(nonPlayerTexts, ", ")) or "нет")
-	local line3 = "Attrs: " .. ((#slotHints > 0 and table.concat(slotHints, ", ")) or "нет")
-
-	return string.format("%s\n%s\n%s\n%s", line1, line2, line3, DB_STATUS), Color3.fromRGB(255, 200, 60)
+	local l1 = "Objs: " .. ((#childNames > 0 and table.concat(childNames, ", ")) or "нет")
+	local l2 = "Imgs: " .. ((#imgInfo > 0 and table.concat(imgInfo, " | ")) or "нет")
+	return string.format("%s\n%s\n%s", l1, l2, DB_STATUS), Color3.fromRGB(255, 200, 60)
 end
 
 task.spawn(function()
 	while screenGui and screenGui.Parent do
-		local ok, text, color = pcall(inspectTrade)
+		local ok, text, color = pcall(scanSlotsDeep)
 		if ok then
 			updateUI(text, color)
 		else
-			updateUI("Ошибка чтения\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
+			updateUI("Ошибка сканера\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
 		end
 		task.wait(0.5)
 	end
