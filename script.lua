@@ -65,7 +65,7 @@ screenGui.Parent = PlayerGui
 local statusFrame = Instance.new("Frame")
 statusFrame.Name = "StatusFrame"
 statusFrame.AnchorPoint = Vector2.new(0.5, 0)
-statusFrame.Size = UDim2.new(0, 420, 0, 96)
+statusFrame.Size = UDim2.new(0, 400, 0, 86)
 statusFrame.Position = UDim2.new(0.5, 0, 0, 16)
 statusFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 statusFrame.BorderSizePixel = 0
@@ -96,7 +96,7 @@ label.BackgroundTransparency = 1
 label.TextColor3 = Color3.fromRGB(255, 255, 255)
 label.TextSize = 13
 label.Font = Enum.Font.GothamBold
-label.Text = "Сканирую чат...\n" .. DB_STATUS
+label.Text = "Проверка...\n" .. DB_STATUS
 label.TextXAlignment = Enum.TextXAlignment.Left
 label.TextYAlignment = Enum.TextYAlignment.Center
 label.Parent = statusFrame
@@ -165,39 +165,41 @@ local function updateUI(statusText, borderColor)
 		end
 	end
 
-	local height = math.max(48, lineCount * 18 + 14)
+	local height = math.max(46, lineCount * 18 + 14)
 	statusFrame.Size = UDim2.new(0, math.min(math.ceil(maxLineWidth) + 28, 1100), 0, height)
 	border.Color = borderColor
 end
 
-local function inspectChatLines()
-	local matches = {}
+local function runCheck()
+	local totalLabels = 0
+	local addedHits = 0
+	local sample = ""
+
 	for _, desc in ipairs(PlayerGui:GetDescendants()) do
 		if desc ~= statusFrame and desc ~= label and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
+			totalLabels += 1
 			local raw = desc.Text
 			if type(raw) == "string" and raw ~= "" then
-				local noTags = string.gsub(raw, "<[^>]->", "")
-				local clean = string.gsub(noTags, "[%s]+", " ")
-				clean = trim(clean)
+				local clean = trim(string.gsub(raw, "<[^>]->", ""))
 				local low = string.lower(clean)
-				if string.find(low, "added", 1, true) or string.find(low, "removed", 1, true) or string.find(low, "camel", 1, true) then
-					local parentName = (desc.Parent and desc.Parent.Name) or "?"
-					if #matches < 3 then
-						table.insert(matches, parentName .. "." .. desc.Name .. ": " .. clean)
+				if string.find(low, " added ", 1, true) or string.find(low, " removed ", 1, true) then
+					addedHits += 1
+					if sample == "" then
+						sample = clean
 					end
 				end
 			end
 		end
 	end
 
-	local line1 = "Найдено в GUI: " .. tostring(#matches)
-	local line2 = (#matches > 0 and table.concat(matches, " | ")) or "совпадений нет"
-	return line1 .. "\n" .. line2 .. "\n" .. DB_STATUS, Color3.fromRGB(255, 200, 60)
+	local l1 = string.format("Лейблов: %d | Совпадений added/removed: %d", totalLabels, addedHits)
+	local l2 = "Пример: " .. (sample ~= "" and sample or "нет")
+	return l1 .. "\n" .. l2 .. "\n" .. DB_STATUS, Color3.fromRGB(255, 200, 60)
 end
 
 task.spawn(function()
 	while screenGui and screenGui.Parent do
-		local ok, text, color = pcall(inspectChatLines)
+		local ok, text, color = pcall(runCheck)
 		if ok then
 			updateUI(text, color)
 		else
