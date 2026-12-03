@@ -223,26 +223,60 @@ local function getTradeFrame()
 	return nil
 end
 
-local function countSideIcons(sideFrame)
-	if not sideFrame then
-		return 0
-	end
-	local count = 0
-	for _, desc in ipairs(sideFrame:GetDescendants()) do
-		if isGuiVisible(desc) and desc.Name == "Icon" then
+local UI_DECOR_IMAGES = {
+	["rbxassetid://2577067554"] = true, -- Foreground
+	["rbxassetid://17580133978"] = true, -- ProfileIcon
+	["rbxassetid://2577318741"] = true, -- MyOffer
+	["rbxassetid://2577263921"] = true, -- Glow
+}
+
+local function isUiChromeName(name)
+	local n = string.lower(name)
+	return string.find(n, "profile", 1, true) ~= nil
+		or string.find(n, "foreground", 1, true) ~= nil
+		or string.find(n, "background", 1, true) ~= nil
+		or string.find(n, "glow", 1, true) ~= nil
+		or string.find(n, "lock", 1, true) ~= nil
+		or string.find(n, "plus", 1, true) ~= nil
+		or string.find(n, "add", 1, true) ~= nil
+		or string.find(n, "bell", 1, true) ~= nil
+		or string.find(n, "eye", 1, true) ~= nil
+		or string.find(n, "arrow", 1, true) ~= nil
+		or string.find(n, "tradeicon", 1, true) ~= nil
+end
+
+local function countPetIconsBySide(tradeFrame)
+	local neg = tradeFrame:FindFirstChild("NegotiationFrame", true) or tradeFrame
+	local centerX = neg.AbsolutePosition.X + neg.AbsoluteSize.X * 0.5
+	local myCount = 0
+	local theirCount = 0
+	local seenPositions = {}
+
+	for _, desc in ipairs(neg:GetDescendants()) do
+		if desc ~= statusFrame and desc ~= label and isGuiVisible(desc) then
 			if (desc:IsA("ImageLabel") or desc:IsA("ImageButton")) and desc.Image ~= "" then
-				count += 1
-			else
-				for _, child in ipairs(desc:GetDescendants()) do
-					if isGuiVisible(child) and (child:IsA("ImageLabel") or child:IsA("ImageButton")) and child.Image ~= "" then
-						count += 1
-						break
+				if not UI_DECOR_IMAGES[desc.Image] and not isUiChromeName(desc.Name) then
+					local size = desc.AbsoluteSize
+					if size.X >= 24 and size.Y >= 24 then
+						local px = math.floor((desc.AbsolutePosition.X + size.X * 0.5) / 10)
+						local py = math.floor((desc.AbsolutePosition.Y + size.Y * 0.5) / 10)
+						local key = tostring(px) .. ":" .. tostring(py)
+						if not seenPositions[key] then
+							seenPositions[key] = true
+							local midX = desc.AbsolutePosition.X + size.X * 0.5
+							if midX < centerX then
+								myCount += 1
+							else
+								theirCount += 1
+							end
+						end
 					end
 				end
 			end
 		end
 	end
-	return count
+
+	return myCount, theirCount
 end
 
 local function lookupPrice(rawName)
@@ -299,11 +333,7 @@ local function checkTrade()
 		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
 	end
 
-	local youFrame = frame:FindFirstChild("YouFrame", true)
-	local partnerFrame = frame:FindFirstChild("PartnerFrame", true)
-
-	local mySlots = countSideIcons(youFrame)
-	local theirSlots = countSideIcons(partnerFrame)
+	local mySlots, theirSlots = countPetIconsBySide(frame)
 	local events = collectAddedEvents(frame)
 
 	local myItems = {}
@@ -328,7 +358,7 @@ local function checkTrade()
 	end
 
 	if totalNamed == 0 then
-		return "Предметы в слотах без текста\n" .. countLine, Color3.fromRGB(255, 200, 60)
+		return "Слоты видны, ждём названия/логи\n" .. countLine, Color3.fromRGB(255, 200, 60)
 	end
 
 	local myVal, myUnknown = sumItems(myItems)
