@@ -45,8 +45,7 @@ local function stripRichText(s)
 	if type(s) ~= "string" then
 		return ""
 	end
-	local noTags = string.gsub(s, "<[^>]->", "")
-	return trim(noTags)
+	return trim(string.gsub(s, "<[^>]->", ""))
 end
 
 local function loadAllValues()
@@ -207,20 +206,32 @@ local function formatNum(n)
 	return s
 end
 
-local function isTradeOpen()
+local function isGuiVisible(obj)
+	local cur = obj
+	while cur and cur ~= PlayerGui do
+		if cur:IsA("GuiObject") and not cur.Visible then
+			return false
+		end
+		cur = cur.Parent
+	end
+	return true
+end
+
+local function getTradeFrame()
 	local tradeApp = PlayerGui:FindFirstChild("TradeApp")
 	if not tradeApp then
-		return false
-	end
-	for _, desc in ipairs(tradeApp:GetDescendants()) do
-		if desc:IsA("GuiObject") and desc.Visible then
-			if desc.Name == "NegotiationFrame" or desc.Name == "YouFrame" or desc.Name == "PartnerFrame" or desc.Name == "Chat" then
-				return true
-			end
-		end
+		return nil
 	end
 	local frame = tradeApp:FindFirstChild("Frame")
-	return frame ~= nil and frame:IsA("GuiObject") and frame.Visible
+	if frame and frame:IsA("GuiObject") and isGuiVisible(frame) then
+		return frame
+	end
+	for _, desc in ipairs(tradeApp:GetDescendants()) do
+		if desc:IsA("GuiObject") and desc.Visible and (desc.Name == "NegotiationFrame" or desc.Name == "YouFrame" or desc.Name == "PartnerFrame") then
+			return desc
+		end
+	end
+	return nil
 end
 
 local mySessionItems = {}
@@ -247,7 +258,6 @@ local function handleLine(rawText)
 		return
 	end
 
-	-- Ищем строки формата "<Игрок> added <Предмет>." или "<Игрок> removed <Предмет>."
 	local actor, action, item = string.match(clean, "^([%w_%.%-]+)%s+(added|removed)%s+(.+)%.?$")
 	if actor and action and item then
 		local cleanActor = trim(actor)
@@ -277,9 +287,54 @@ local function scanAllTexts()
 		if desc ~= statusFrame and desc ~= label and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
 			local txt = desc.Text
 			if type(txt) == "string" and txt ~= "" then
-				-- Разбиваем по переносам строк, если в одном лейбле сразу несколько сообщений чата
 				for part in string.gmatch(txt .. "\n", "(.-)\n") do
 					handleLine(part)
+				end
+			end
+		end
+	end
+end
+
+local function collectSlotItems(tradeFrame, myItems, theirItems)
+	local neg = tradeFrame:FindFirstChild("NegotiationFrame", true) or tradeFrame
+	local centerX = neg.AbsolutePosition.X + neg.AbsoluteSize.X * 0.5
+	local existing = {}
+
+	for _, n in ipairs(myItems) do
+		existing["me:" .. string.lower(n)] = true
+	end
+	for _, n in ipairs(theirItems) do
+		existing["them:" .. string.lower(n)] = true
+	end
+
+	for _, desc in ipairs(neg:GetDescendants()) do
+		if desc ~= statusFrame and desc ~= label and isGuiVisible(desc) then
+			local candidates = { trim(desc.Name) }
+			if desc:IsA("TextLabel") or desc:IsA("TextButton") then
+				table.insert(candidates, stripRichText(desc.Text))
+			end
+			for _, attrVal in pairs(desc:GetAttributes()) do
+				if type(attrVal) == "string" then
+					table.insert(candidates, trim(attrVal))
+				end
+			end
+
+			local midX = desc:IsA("GuiObject") and (desc.AbsolutePosition.X + desc.AbsoluteSize.X * 0.5) or centerX
+			local isLeft = midX < centerX
+			local sidePrefix = isLeft and "me:" or "them:"
+
+			for _, cand in ipairs(candidates) do
+				local lowCand = string.lower(cand)
+				if lowCand ~= "" and VALUES[lowCand] then
+					local key = sidePrefix .. lowCand
+					if not existing[key] then
+						existing[key] = true
+						if isLeft then
+							table.insert(myItems, cand)
+						else
+							table.insert(theirItems, cand)
+						end
+					end
 				end
 			end
 		end
@@ -318,7 +373,8 @@ local function sumItems(list)
 end
 
 local function checkTrade()
-	if not isTradeOpen() then
+	local frame = getTradeFrame()
+	if not frame then
 		if wasActive then
 			wasActive = false
 			resetSession()
@@ -329,15 +385,26 @@ local function checkTrade()
 	wasActive = true
 	scanAllTexts()
 
-	local totalItems = #mySessionItems + #theirSessionItems
-	local countLine = string.format("Предметов: Ты %d | Он %d (%s)", #mySessionItems, #theirSessionItems, DB_STATUS)
+	local myItems = {}
+	local theirItems = {}
+	for _, n in ipairs(mySessionItems) do
+		table.insert(myItems, n)
+	end
+	for _, n in ipairs(theirSessionItems) do
+		table.insert(theirItems, n)
+	end
+
+	collectSlotItems(frame, myItems, theirItems)
+
+	local totalItems = #myItems + #theirItems
+	local countLine = string.format("Предметов: Ты %d | Он %d (%s)", #myItems, #theirItems, DB_STATUS)
 
 	if totalItems == 0 then
 		return "Трейд открыт (ожидание петов...)\nЛог: " .. lastFoundLine .. "\n" .. countLine, Color3.fromRGB(255, 200, 60)
 	end
 
-	local myVal, myUnknown = sumItems(mySessionItems)
-	local theirVal, theirUnknown = sumItems(theirSessionItems)
+	local myVal, myUnknown = sumItems(myItems)
+	local theirVal, theirUnknown = sumItems(theirItems)
 	local unknownCount = #myUnknown + #theirUnknown
 	local infoLine = string.format("Ты: %s | Он: %s", formatNum(myVal), formatNum(theirVal))
 
