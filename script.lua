@@ -32,7 +32,6 @@ local VALUES = {
 }
 
 local VALUES_URL = "https://raw.githubusercontent.com/kirillgorelov2018-cloud/robloxscrip/refs/heads/main/values.json?v=" .. tostring(os.time())
-local DB_STATUS = "База: резерв (17)"
 
 local function trim(s)
 	if type(s) ~= "string" then
@@ -62,19 +61,15 @@ local function loadAllValues()
 		end)
 
 		if decodeOk and type(parsed) == "table" then
-			local count = 0
 			for petName, price in pairs(parsed) do
 				if type(petName) == "string" and type(price) == "number" then
 					VALUES[string.lower(trim(petName))] = price
-					count += 1
 				end
 			end
-			DB_STATUS = "База: OK (" .. tostring(count) .. ")"
 			return true
 		end
 	end
 
-	DB_STATUS = "База: ОШИБКА JSON (резерв)"
 	return false
 end
 
@@ -93,43 +88,76 @@ screenGui.DisplayOrder = 999
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = PlayerGui
 
+local shadowFrame = Instance.new("Frame")
+shadowFrame.Name = "ShadowFrame"
+shadowFrame.AnchorPoint = Vector2.new(0.5, 0)
+shadowFrame.Size = UDim2.new(0, 320, 0, 64)
+shadowFrame.Position = UDim2.new(0.5, 0, 0, 20)
+shadowFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+shadowFrame.BackgroundTransparency = 0.55
+shadowFrame.BorderSizePixel = 0
+shadowFrame.Parent = screenGui
+
+local shadowCorner = Instance.new("UICorner")
+shadowCorner.CornerRadius = UDim.new(0, 14)
+shadowCorner.Parent = shadowFrame
+
 local statusFrame = Instance.new("Frame")
 statusFrame.Name = "StatusFrame"
 statusFrame.AnchorPoint = Vector2.new(0.5, 0)
-statusFrame.Size = UDim2.new(0, 420, 0, 94)
-statusFrame.Position = UDim2.new(0.5, 0, 0, 16)
-statusFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+statusFrame.Size = UDim2.new(0, 320, 0, 64)
+statusFrame.Position = UDim2.new(0.5, 0, 0, 18)
+statusFrame.BackgroundColor3 = Color3.fromRGB(16, 19, 26)
+statusFrame.BackgroundTransparency = 0.05
 statusFrame.BorderSizePixel = 0
 statusFrame.Active = true
 statusFrame.Parent = screenGui
 
+local frameGradient = Instance.new("UIGradient")
+frameGradient.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(30, 35, 48)),
+	ColorSequenceKeypoint.new(0.55, Color3.fromRGB(20, 24, 34)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(14, 17, 24)),
+})
+frameGradient.Rotation = 125
+frameGradient.Parent = statusFrame
+
 local corner = Instance.new("UICorner")
-corner.CornerRadius = UDim.new(0, 8)
+corner.CornerRadius = UDim.new(0, 13)
 corner.Parent = statusFrame
 
 local border = Instance.new("UIStroke")
-border.Color = Color3.fromRGB(120, 120, 120)
-border.Thickness = 2
+border.Color = Color3.fromRGB(110, 122, 150)
+border.Thickness = 1.6
+border.Transparency = 0.15
 border.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 border.Parent = statusFrame
 
-local padding = Instance.new("UIPadding")
-padding.PaddingLeft = UDim.new(0, 12)
-padding.PaddingRight = UDim.new(0, 12)
-padding.PaddingTop = UDim.new(0, 6)
-padding.PaddingBottom = UDim.new(0, 6)
-padding.Parent = statusFrame
+local accentBar = Instance.new("Frame")
+accentBar.Name = "AccentBar"
+accentBar.Size = UDim2.new(0, 4, 1, -20)
+accentBar.Position = UDim2.new(0, 12, 0, 10)
+accentBar.BackgroundColor3 = Color3.fromRGB(148, 163, 184)
+accentBar.BorderSizePixel = 0
+accentBar.Parent = statusFrame
+
+local accentBarCorner = Instance.new("UICorner")
+accentBarCorner.CornerRadius = UDim.new(1, 0)
+accentBarCorner.Parent = accentBar
 
 local label = Instance.new("TextLabel")
 label.Name = "StatusLabel"
-label.Size = UDim2.new(1, 0, 1, 0)
+label.Size = UDim2.new(1, -38, 1, -14)
+label.Position = UDim2.new(0, 25, 0, 7)
 label.BackgroundTransparency = 1
-label.TextColor3 = Color3.fromRGB(255, 255, 255)
-label.TextSize = 13
-label.Font = Enum.Font.GothamBold
-label.Text = "Трейд: не активен\n" .. DB_STATUS
+label.TextColor3 = Color3.fromRGB(248, 250, 252)
+label.TextSize = 14
+label.Font = Enum.Font.GothamMedium
+label.LineHeight = 1.22
+label.Text = "Ожидание трейда"
 label.TextXAlignment = Enum.TextXAlignment.Left
 label.TextYAlignment = Enum.TextYAlignment.Center
+label.RichText = true
 label.Parent = statusFrame
 
 do
@@ -161,11 +189,18 @@ do
 	UserInputService.InputChanged:Connect(function(input)
 		if input == dragInput and dragging then
 			local delta = input.Position - dragStart
-			statusFrame.Position = UDim2.new(
+			local newPos = UDim2.new(
 				startPos.X.Scale,
 				startPos.X.Offset + delta.X,
 				startPos.Y.Scale,
 				startPos.Y.Offset + delta.Y
+			)
+			statusFrame.Position = newPos
+			shadowFrame.Position = UDim2.new(
+				newPos.X.Scale,
+				newPos.X.Offset,
+				newPos.Y.Scale,
+				newPos.Y.Offset + 2
 			)
 		end
 	end)
@@ -174,18 +209,24 @@ end
 local lastText = ""
 local lastColor = nil
 
-local function updateUI(statusText, borderColor)
-	if statusText == lastText and borderColor == lastColor then
+local function stripRichText(s)
+	return string.gsub(s or "", "<[^>]->", "")
+end
+
+local function updateUI(statusText, accentColor)
+	if statusText == lastText and accentColor == lastColor then
 		return
 	end
 
 	lastText = statusText
-	lastColor = borderColor
+	lastColor = accentColor
 	label.Text = statusText
+	accentBar.BackgroundColor3 = accentColor
 
+	local plain = stripRichText(statusText)
 	local maxLineWidth = 0
 	local lineCount = 0
-	for line in string.gmatch(statusText .. "\n", "(.-)\n") do
+	for line in string.gmatch(plain .. "\n", "(.-)\n") do
 		lineCount += 1
 		local ok, bounds = pcall(function()
 			return TextService:GetTextSize(line, label.TextSize, label.Font, Vector2.new(1800, 180))
@@ -196,9 +237,17 @@ local function updateUI(statusText, borderColor)
 		end
 	end
 
-	local height = math.max(46, lineCount * 18 + 14)
-	statusFrame.Size = UDim2.new(0, math.min(math.ceil(maxLineWidth) + 28, 1100), 0, height)
-	border.Color = borderColor
+	local height = (lineCount >= 2) and 64 or 44
+	local width = math.min(math.ceil(maxLineWidth) + 46, 1100)
+	statusFrame.Size = UDim2.new(0, width, 0, height)
+	shadowFrame.Size = UDim2.new(0, width, 0, height)
+	shadowFrame.Position = UDim2.new(
+		statusFrame.Position.X.Scale,
+		statusFrame.Position.X.Offset,
+		statusFrame.Position.Y.Scale,
+		statusFrame.Position.Y.Offset + 2
+	)
+	border.Color = accentColor
 end
 
 local function formatNum(n)
@@ -219,15 +268,11 @@ local myItems = {}
 local theirItems = {}
 local seenSigs = {}
 local wasOpen = false
-local sampleLine = "нет"
-local totalEventLines = 0
 
 local function resetSession()
 	myItems = {}
 	theirItems = {}
 	seenSigs = {}
-	sampleLine = "нет"
-	totalEventLines = 0
 end
 
 local function isMe(actor)
@@ -244,30 +289,27 @@ local function extractEventFromLine(rawLine)
 	local beforeAdded, itemAdded = string.match(clean, "^(.-)%s+added%s+([^%.]+)%.?$")
 	if beforeAdded and itemAdded then
 		local actor = string.match(trim(beforeAdded), "([%w_%.%-]+)$") or trim(beforeAdded)
-		return trim(actor), "added", trim(itemAdded), clean
+		return trim(actor), "added", trim(itemAdded)
 	end
 
 	local beforeRemoved, itemRemoved = string.match(clean, "^(.-)%s+removed%s+([^%.]+)%.?$")
 	if beforeRemoved and itemRemoved then
 		local actor = string.match(trim(beforeRemoved), "([%w_%.%-]+)$") or trim(beforeRemoved)
-		return trim(actor), "removed", trim(itemRemoved), clean
+		return trim(actor), "removed", trim(itemRemoved)
 	end
 
 	return nil
 end
 
 local function scanEvents()
-	totalEventLines = 0
 	for _, desc in ipairs(PlayerGui:GetDescendants()) do
 		if desc ~= statusFrame and desc ~= label and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
 			local raw = desc.Text
 			if type(raw) == "string" and raw ~= "" then
 				local norm = normalizeText(raw)
 				for part in string.gmatch(norm .. "\n", "(.-)\n") do
-					local actor, action, item, clean = extractEventFromLine(part)
+					local actor, action, item = extractEventFromLine(part)
 					if actor then
-						totalEventLines += 1
-						sampleLine = clean
 						local sig = string.lower(actor) .. "|" .. action .. "|" .. string.lower(item)
 						if not seenSigs[sig] then
 							seenSigs[sig] = true
@@ -338,40 +380,54 @@ local function checkTrade()
 			wasOpen = false
 			resetSession()
 		end
-		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
+		return "<font color='#94A3B8'><b>Трейд не активен</b></font>", Color3.fromRGB(100, 116, 139)
 	end
 
 	wasOpen = true
 	scanEvents()
 
-	local countLine = string.format("Предметов: Ты %d | Он %d (Стр: %d | %s)", #myItems, #theirItems, totalEventLines, DB_STATUS)
 	if (#myItems + #theirItems) == 0 then
-		return "Трейд открыт (ожидание петов...)\nЛог: " .. sampleLine .. "\n" .. countLine, Color3.fromRGB(255, 200, 60)
+		return "<font color='#FDE68A'><b>Трейд открыт</b></font>\n<font color='#CBD5E1'>Ожидание предметов...</font>", Color3.fromRGB(245, 158, 11)
 	end
 
 	local myVal, myUnknown = sumItems(myItems)
 	local theirVal, theirUnknown = sumItems(theirItems)
 	local unknownCount = #myUnknown + #theirUnknown
-	local infoLine = string.format("Ты: %s | Он: %s", formatNum(myVal), formatNum(theirVal))
+	local totalsLine = string.format(
+		"<font color='#93C5FD'>Ты:</font> <font color='#F8FAFC'><b>%s</b></font> <font color='#64748B'>(%d)</font>   <font color='#475569'>|</font>   <font color='#C4B5FD'>Он:</font> <font color='#F8FAFC'><b>%s</b></font> <font color='#64748B'>(%d)</font>",
+		formatNum(myVal),
+		#myItems,
+		formatNum(theirVal),
+		#theirItems
+	)
 
 	if unknownCount > 0 then
 		local firstUnknown = myUnknown[1] or theirUnknown[1] or "?"
 		return string.format(
-			"⚠️ Нет в базе (%d шт.): %s\n%s\n%s",
-			unknownCount,
+			"<font color='#FBBF24'><b>Нет в базе: %s</b></font>\n%s",
 			firstUnknown,
-			infoLine,
-			countLine
-		), Color3.fromRGB(255, 165, 0)
+			totalsLine
+		), Color3.fromRGB(245, 158, 11)
 	end
 
 	local diff = theirVal - myVal
 	if theirVal > myVal then
-		return string.format("Трейд: В ОКУПЕ (+%s)\n%s\n%s", formatNum(diff), infoLine, countLine), Color3.fromRGB(0, 255, 127)
+		return string.format(
+			"<font color='#34D399'><b>В ОКУПЕ   +%s</b></font>\n%s",
+			formatNum(diff),
+			totalsLine
+		), Color3.fromRGB(16, 185, 129)
 	elseif math.abs(diff) < 0.0001 then
-		return string.format("Трейд: В НОЛЬ (0.0)\n%s\n%s", infoLine, countLine), Color3.fromRGB(255, 215, 0)
+		return string.format(
+			"<font color='#FACC15'><b>В НОЛЬ   0.0</b></font>\n%s",
+			totalsLine
+		), Color3.fromRGB(234, 179, 8)
 	else
-		return string.format("Трейд: НЕ в окупе (%s)\n%s\n%s", formatNum(diff), infoLine, countLine), Color3.fromRGB(255, 85, 85)
+		return string.format(
+			"<font color='#F87171'><b>НЕ В ОКУПЕ   %s</b></font>\n%s",
+			formatNum(diff),
+			totalsLine
+		), Color3.fromRGB(239, 68, 68)
 	end
 end
 
@@ -381,7 +437,7 @@ task.spawn(function()
 		if ok then
 			updateUI(text, color)
 		else
-			updateUI("Ошибка расчёта\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
+			updateUI("<font color='#F87171'><b>Ошибка обновления</b></font>", Color3.fromRGB(239, 68, 68))
 		end
 		task.wait(0.5)
 	end
