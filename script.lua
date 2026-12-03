@@ -222,48 +222,36 @@ local function getTradeFrame()
 	return nil
 end
 
-local DECOR_IMAGES = {
-	["rbxassetid://2577067554"] = true,
-	["rbxassetid://17580133978"] = true,
-	["rbxassetid://2577318741"] = true,
-	["rbxassetid://2577263921"] = true,
-}
+local function countBadgesOrSlots(tradeFrame)
+	local neg = tradeFrame:FindFirstChild("NegotiationFrame", true) or tradeFrame
+	local centerX = neg.AbsolutePosition.X + neg.AbsoluteSize.X * 0.5
+	local myBadges = 0
+	local theirBadges = 0
+	local seen = {}
 
-local function countOccupiedSlots(sideFrame)
-	if not sideFrame then
-		return 0
-	end
-	local count = 0
-	local seenGrid = {}
-
-	for _, desc in ipairs(sideFrame:GetDescendants()) do
+	for _, desc in ipairs(neg:GetDescendants()) do
 		if desc ~= statusFrame and desc ~= label and isGuiVisible(desc) then
-			local hasPetVisual = false
-			if (desc:IsA("ImageLabel") or desc:IsA("ImageButton")) and desc.Image ~= "" and not DECOR_IMAGES[desc.Image] then
-				local lowName = string.lower(desc.Name)
-				if not string.find(lowName, "plus", 1, true) and not string.find(lowName, "add", 1, true) and not string.find(lowName, "bg", 1, true) then
-					hasPetVisual = true
-				end
-			elseif desc:IsA("ViewportFrame") then
-				hasPetVisual = true
-			end
-
-			if hasPetVisual then
-				local size = desc.AbsoluteSize
-				if size.X >= 20 and size.Y >= 20 then
-					local gx = math.floor((desc.AbsolutePosition.X + size.X * 0.5) / 12)
-					local gy = math.floor((desc.AbsolutePosition.Y + size.Y * 0.5) / 12)
+			if desc:IsA("TextLabel") or desc:IsA("TextButton") then
+				local t = string.upper(trim(desc.Text))
+				if t == "F" or t == "R" or t == "N" or t == "M" then
+					local gx = math.floor((desc.AbsolutePosition.X + desc.AbsoluteSize.X * 0.5) / 24)
+					local gy = math.floor((desc.AbsolutePosition.Y + desc.AbsoluteSize.Y * 0.5) / 24)
 					local key = tostring(gx) .. ":" .. tostring(gy)
-					if not seenGrid[key] then
-						seenGrid[key] = true
-						count += 1
+					if not seen[key] then
+						seen[key] = true
+						local midX = desc.AbsolutePosition.X + desc.AbsoluteSize.X * 0.5
+						if midX < centerX then
+							myBadges += 1
+						else
+							theirBadges += 1
+						end
 					end
 				end
 			end
 		end
 	end
 
-	return count
+	return myBadges, theirBadges
 end
 
 local seenMessages = {}
@@ -277,9 +265,9 @@ local function resetSession()
 	theirSessionItems = {}
 end
 
-local function processTradeLogs(tradeFrame)
-	for _, desc in ipairs(tradeFrame:GetDescendants()) do
-		if desc ~= statusFrame and desc ~= label and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
+local function processGlobalTradeLogs()
+	for _, desc in ipairs(PlayerGui:GetDescendants()) do
+		if desc ~= statusFrame and desc ~= label and isGuiVisible(desc) and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
 			local txt = trim(desc.Text)
 			if txt ~= "" and not seenMessages[txt] then
 				local actor, action, item = string.match(txt, "^(.-)%s+(added|removed)%s+(.+)%.?$")
@@ -348,23 +336,14 @@ local function checkTrade()
 	end
 
 	wasTradeActive = true
-	processTradeLogs(frame)
+	processGlobalTradeLogs()
 
-	local youFrame = frame:FindFirstChild("YouFrame", true)
-	local partnerFrame = frame:FindFirstChild("PartnerFrame", true)
-	local mySlots = countOccupiedSlots(youFrame)
-	local theirSlots = countOccupiedSlots(partnerFrame)
-
-	local totalSlots = mySlots + theirSlots
+	local myBadges, theirBadges = countBadgesOrSlots(frame)
 	local totalLogged = #mySessionItems + #theirSessionItems
-	local countLine = string.format("Слотов: Ты %d | Он %d | Логов: %d (%s)", mySlots, theirSlots, totalLogged, DB_STATUS)
-
-	if totalSlots == 0 and totalLogged == 0 then
-		return "Трейд открыт (ожидание петов...)\n" .. countLine, Color3.fromRGB(255, 200, 60)
-	end
+	local countLine = string.format("Метки F/R/N/M: Ты %d | Он %d | Логов: %d (%s)", myBadges, theirBadges, totalLogged, DB_STATUS)
 
 	if totalLogged == 0 then
-		return "Слоты заняты, ждём событие added...\n" .. countLine, Color3.fromRGB(255, 200, 60)
+		return "Трейд открыт (ожидание петов...)\n" .. countLine, Color3.fromRGB(255, 200, 60)
 	end
 
 	local myVal, myUnknown = sumItems(mySessionItems)
