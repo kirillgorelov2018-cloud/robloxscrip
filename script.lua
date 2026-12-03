@@ -32,8 +32,8 @@ local VALUES = {
 	["fly potion"] = 1.9,
 }
 
--- Ссылка на твой JSON-файл со всеми петами
 local VALUES_URL = "https://raw.githubusercontent.com/kirillgorelov2018-cloud/robloxscrip/refs/heads/main/values.json?v=" .. tostring(os.time())
+local DB_STATUS = "База: резерв (17)"
 
 local function loadAllValues()
 	local ok, rawData = pcall(function()
@@ -53,12 +53,12 @@ local function loadAllValues()
 					count += 1
 				end
 			end
-			print("[TradeCheck] Загружено петов из базы:", count)
+			DB_STATUS = "База: OK (" .. tostring(count) .. ")"
 			return true
 		end
 	end
 
-	warn("[TradeCheck] Не удалось загрузить values.json, используется резервная база.")
+	DB_STATUS = "База: ОШИБКА JSON (резерв)"
 	return false
 end
 
@@ -70,7 +70,6 @@ if existingGui then
 	existingGui:Destroy()
 end
 
--- Инициализация GUI (поверх игрового интерфейса, сверху по центру)
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "AdoptMe_TradeValueCheck"
 screenGui.ResetOnSpawn = false
@@ -82,7 +81,7 @@ screenGui.Parent = PlayerGui
 local statusFrame = Instance.new("Frame")
 statusFrame.Name = "StatusFrame"
 statusFrame.AnchorPoint = Vector2.new(0.5, 0)
-statusFrame.Size = UDim2.new(0, 250, 0, 56)
+statusFrame.Size = UDim2.new(0, 260, 0, 56)
 statusFrame.Position = UDim2.new(0.5, 0, 0, 16)
 statusFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 statusFrame.BorderSizePixel = 0
@@ -113,12 +112,12 @@ label.BackgroundTransparency = 1
 label.TextColor3 = Color3.fromRGB(255, 255, 255)
 label.TextSize = 14
 label.Font = Enum.Font.GothamBold
-label.Text = "Трейд: не активен"
+label.Text = "Трейд: не активен\n" .. DB_STATUS
 label.TextXAlignment = Enum.TextXAlignment.Left
 label.TextYAlignment = Enum.TextYAlignment.Center
 label.Parent = statusFrame
 
--- Перетаскивание плашки мышкой (или пальцем)
+-- Перетаскивание плашки
 do
 	local dragging = false
 	local dragInput = nil
@@ -188,6 +187,14 @@ local function updateUI(statusText, borderColor)
 	border.Color = borderColor
 end
 
+local function formatNum(n)
+	local rounded = math.floor(n * 1000 + 0.5) / 1000
+	local s = string.format("%.3f", rounded)
+	s = string.gsub(s, "0+$", "")
+	s = string.gsub(s, "%.$", ".0")
+	return s
+end
+
 local function getActiveTradeFrame()
 	local tradeApp = PlayerGui:FindFirstChild("TradeApp")
 	if not tradeApp then
@@ -239,7 +246,10 @@ end
 local function isSlotOccupied(slot)
 	for _, desc in ipairs(slot:GetDescendants()) do
 		if desc:IsA("ImageLabel") and desc.Visible and desc.Image ~= "" then
-			return true
+			local n = string.lower(desc.Name)
+			if not string.find(n, "plus") and not string.find(n, "add") and not string.find(n, "background") and not string.find(n, "bg") then
+				return true
+			end
 		end
 	end
 	local attrName = slot:GetAttribute("ItemName") or slot:GetAttribute("PetName")
@@ -249,58 +259,70 @@ local function isSlotOccupied(slot)
 	return false
 end
 
+local function extractSlotItemName(slot)
+	local attrName = slot:GetAttribute("ItemName") or slot:GetAttribute("PetName")
+	if typeof(attrName) == "string" and attrName ~= "" then
+		return attrName
+	end
+
+	for _, child in ipairs(slot:GetDescendants()) do
+		if child:IsA("TextLabel") and child.Visible and #child.Text > 1 then
+			local candidate = string.lower(string.gsub(child.Text, "^%s*(.-)%s*$", "%1"))
+			if VALUES[candidate] then
+				return child.Text
+			end
+		end
+	end
+
+	local lowerSlotName = string.lower(slot.Name)
+	if not string.match(lowerSlotName, "^item%d*$")
+		and not string.match(lowerSlotName, "^slot%d*$")
+		and lowerSlotName ~= "slots"
+		and lowerSlotName ~= "frame"
+	then
+		return slot.Name
+	end
+
+	for _, child in ipairs(slot:GetDescendants()) do
+		if child:IsA("TextLabel") and child.Visible and #child.Text > 2 then
+			local txt = string.gsub(child.Text, "^%s*(.-)%s*$", "%1")
+			if txt ~= "..." and txt ~= "+" then
+				return txt
+			end
+		end
+	end
+
+	return nil
+end
+
 local function calculateSideValue(sideContainer)
 	if not sideContainer then
 		return 0, 0, {}
 	end
 
+	-- Если внутри стороны есть папка/фрейм Slots, берём слоты из него!
+	local slotsParent = sideContainer:FindFirstChild("Slots", true) or sideContainer
+
 	local total = 0
 	local knownCount = 0
 	local unknownItems = {}
 
-	for _, slot in ipairs(sideContainer:GetChildren()) do
+	for _, slot in ipairs(slotsParent:GetChildren()) do
 		if slot:IsA("GuiObject") and slot.Visible and isSlotOccupied(slot) then
-			local itemName = nil
-
-			local attrName = slot:GetAttribute("ItemName") or slot:GetAttribute("PetName")
-			if typeof(attrName) == "string" and attrName ~= "" then
-				itemName = attrName
-			else
-				for _, child in ipairs(slot:GetDescendants()) do
-					if child:IsA("TextLabel") and child.Visible and #child.Text > 1 then
-						local candidate = string.lower(child.Text)
-						if VALUES[candidate] then
-							itemName = child.Text
-							break
-						end
-					end
+			local itemName = extractSlotItemName(slot)
+			if itemName then
+				local val, isKnown = getItemValue(itemName, slot)
+				if isKnown then
+					total += val
+					knownCount += 1
+				else
+					table.insert(unknownItems, itemName)
 				end
-
-				if not itemName then
-					if not string.match(string.lower(slot.Name), "^item%d*$") and not string.match(string.lower(slot.Name), "^slot%d*$") then
-						itemName = slot.Name
-					else
-						for _, child in ipairs(slot:GetDescendants()) do
-							if child:IsA("TextLabel") and child.Visible and #child.Text > 2 then
-								itemName = child.Text
-								break
-							end
-						end
-					end
-				end
-			end
-
-			local val, isKnown = getItemValue(itemName, slot)
-			if isKnown then
-				total += val
-				knownCount += 1
-			else
-				table.insert(unknownItems, itemName or "Неизвестный предмет")
 			end
 		end
 	end
 
-	return math.floor(total * 10 + 0.5) / 10, knownCount, unknownItems
+	return total, knownCount, unknownItems
 end
 
 local function findOfferContainers(tradeFrame)
@@ -323,7 +345,7 @@ end
 local function checkTrade()
 	local tradeFrame = getActiveTradeFrame()
 	if not tradeFrame then
-		return "Трейд: не активен", Color3.fromRGB(130, 130, 130)
+		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
 	end
 
 	local myOffer, theirOffer = findOfferContainers(tradeFrame)
@@ -333,16 +355,16 @@ local function checkTrade()
 	local totalUnknown = #myUnknown + #theirUnknown
 
 	if myKnown == 0 and theirKnown == 0 and totalUnknown == 0 then
-		return "Трейд открыт (ожидание петов...)", Color3.fromRGB(255, 200, 60)
+		return "Трейд открыт (ожидание петов...)\n" .. DB_STATUS, Color3.fromRGB(255, 200, 60)
 	end
 
-	local diff = math.floor((theirVal - myVal) * 10 + 0.5) / 10
-	local infoLine = string.format("Ты: %.1f | Он: %.1f", myVal, theirVal)
+	local diff = theirVal - myVal
+	local infoLine = string.format("Ты: %s | Он: %s", formatNum(myVal), formatNum(theirVal))
 
 	if totalUnknown > 0 then
 		local firstUnknown = myUnknown[1] or theirUnknown[1] or "?"
 		return string.format(
-			"⚠️ Есть пет не из базы (%d шт.): %s\n%s (неполный расчёт)",
+			"⚠️ Нет в базе (%d шт.): %s\n%s",
 			totalUnknown,
 			firstUnknown,
 			infoLine
@@ -350,11 +372,11 @@ local function checkTrade()
 	end
 
 	if theirVal > myVal then
-		return string.format("Трейд: В ОКУПЕ (+%.1f)\n%s", diff, infoLine), Color3.fromRGB(0, 255, 127)
-	elseif theirVal == myVal then
+		return string.format("Трейд: В ОКУПЕ (+%s)\n%s", formatNum(diff), infoLine), Color3.fromRGB(0, 255, 127)
+	elseif math.abs(diff) < 0.0001 then
 		return string.format("Трейд: В НОЛЬ (0.0)\n%s", infoLine), Color3.fromRGB(255, 215, 0)
 	else
-		return string.format("Трейд: НЕ в окупе (%.1f)\n%s", diff, infoLine), Color3.fromRGB(255, 85, 85)
+		return string.format("Трейд: НЕ в окупе (%s)\n%s", formatNum(diff), infoLine), Color3.fromRGB(255, 85, 85)
 	end
 end
 
