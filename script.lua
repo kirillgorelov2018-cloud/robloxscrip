@@ -11,8 +11,29 @@ end
 
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
+-- Резервная база (сработает, если values.json недоступен)
+local VALUES = {
+	["bat dragon"] = 298,
+	["shadow dragon"] = 217,
+	["giraffe"] = 148,
+	["frost dragon"] = 100,
+	["owl"] = 78,
+	["parrot"] = 62,
+	["crow"] = 56,
+	["arctic reindeer"] = 18.0,
+	["cow"] = 10.5,
+	["turtle"] = 8.4,
+	["kangaroo"] = 6.5,
+	["strawberry shortcake bat dragon"] = 5.5,
+	["chocolate chip bat dragon"] = 5.0,
+	["unicorn"] = 1.5,
+	["dragon"] = 0.8,
+	["ride potion"] = 1.2,
+	["fly potion"] = 1.9,
+}
+
 local VALUES_URL = "https://raw.githubusercontent.com/kirillgorelov2018-cloud/robloxscrip/refs/heads/main/values.json?v=" .. tostring(os.time())
-local DB_STATUS = "База: не загружена"
+local DB_STATUS = "База: резерв (17)"
 
 local function trim(s)
 	if type(s) ~= "string" then
@@ -35,6 +56,7 @@ local function loadAllValues()
 			local count = 0
 			for petName, price in pairs(parsed) do
 				if type(petName) == "string" and type(price) == "number" then
+					VALUES[string.lower(trim(petName))] = price
 					count += 1
 				end
 			end
@@ -43,7 +65,7 @@ local function loadAllValues()
 		end
 	end
 
-	DB_STATUS = "База: ОШИБКА JSON"
+	DB_STATUS = "База: ОШИБКА JSON (резерв)"
 	return false
 end
 
@@ -170,6 +192,14 @@ local function updateUI(statusText, borderColor)
 	border.Color = borderColor
 end
 
+local function formatNum(n)
+	local rounded = math.floor(n * 1000 + 0.5) / 1000
+	local s = string.format("%.3f", rounded)
+	s = string.gsub(s, "0+$", "")
+	s = string.gsub(s, "%.$", ".0")
+	return s
+end
+
 local function isGuiVisible(obj)
 	local cur = obj
 	while cur and cur ~= PlayerGui do
@@ -181,48 +211,159 @@ local function isGuiVisible(obj)
 	return true
 end
 
-local function scanSlotsDeep()
+local function getTradeFrame()
 	local tradeApp = PlayerGui:FindFirstChild("TradeApp")
 	if not tradeApp then
-		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
+		return nil
 	end
-
 	local frame = tradeApp:FindFirstChild("Frame")
-	if not frame or not frame:IsA("GuiObject") or not isGuiVisible(frame) then
-		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
+	if frame and frame:IsA("GuiObject") and isGuiVisible(frame) then
+		return frame
 	end
+	return nil
+end
 
-	local neg = frame:FindFirstChild("NegotiationFrame", true) or frame
-	local imgInfo = {}
-	local childNames = {}
-
-	for _, desc in ipairs(neg:GetDescendants()) do
-		if desc ~= statusFrame and desc ~= label and isGuiVisible(desc) then
+local function countSideIcons(sideFrame)
+	if not sideFrame then
+		return 0
+	end
+	local count = 0
+	for _, desc in ipairs(sideFrame:GetDescendants()) do
+		if isGuiVisible(desc) and desc.Name == "Icon" then
 			if (desc:IsA("ImageLabel") or desc:IsA("ImageButton")) and desc.Image ~= "" then
-				if #imgInfo < 4 then
-					table.insert(imgInfo, desc.Name .. "=" .. tostring(desc.Image))
-				end
-			elseif desc:IsA("GuiObject") and #childNames < 6 then
-				local n = desc.Name
-				if n ~= "Body" and n ~= "NegotiationFrame" and n ~= "UIListLayout" and n ~= "UIGridLayout" and n ~= "UIPadding" then
-					table.insert(childNames, n)
+				count += 1
+			else
+				for _, child in ipairs(desc:GetDescendants()) do
+					if isGuiVisible(child) and (child:IsA("ImageLabel") or child:IsA("ImageButton")) and child.Image ~= "" then
+						count += 1
+						break
+					end
 				end
 			end
 		end
 	end
+	return count
+end
 
-	local l1 = "Objs: " .. ((#childNames > 0 and table.concat(childNames, ", ")) or "нет")
-	local l2 = "Imgs: " .. ((#imgInfo > 0 and table.concat(imgInfo, " | ")) or "нет")
-	return string.format("%s\n%s\n%s", l1, l2, DB_STATUS), Color3.fromRGB(255, 200, 60)
+local function lookupPrice(rawName)
+	local cleaned = string.lower(trim(rawName))
+	if cleaned == "" then
+		return 0, false
+	end
+	if VALUES[cleaned] then
+		return VALUES[cleaned], true
+	end
+	if VALUES["mega neon " .. cleaned] then
+		return VALUES["mega neon " .. cleaned], true
+	end
+	if VALUES["neon " .. cleaned] then
+		return VALUES["neon " .. cleaned], true
+	end
+	return 0, false
+end
+
+local function collectAddedEvents(tradeFrame)
+	local events = {}
+	for _, desc in ipairs(tradeFrame:GetDescendants()) do
+		if desc ~= statusFrame and desc ~= label and isGuiVisible(desc) and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
+			local txt = trim(desc.Text)
+			local actor, item = string.match(txt, "^(.-)%s+added%s+(.+)%.?$")
+			if actor and item then
+				table.insert(events, {
+					actor = string.lower(trim(actor)),
+					item = trim(item),
+				})
+			end
+		end
+	end
+	return events
+end
+
+local function sumItems(list)
+	local total = 0
+	local unknown = {}
+	for _, name in ipairs(list) do
+		local price, known = lookupPrice(name)
+		if known then
+			total += price
+		else
+			table.insert(unknown, name)
+		end
+	end
+	return total, unknown
+end
+
+local function checkTrade()
+	local frame = getTradeFrame()
+	if not frame then
+		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
+	end
+
+	local youFrame = frame:FindFirstChild("YouFrame", true)
+	local partnerFrame = frame:FindFirstChild("PartnerFrame", true)
+
+	local mySlots = countSideIcons(youFrame)
+	local theirSlots = countSideIcons(partnerFrame)
+	local events = collectAddedEvents(frame)
+
+	local myItems = {}
+	local theirItems = {}
+	local myLower = string.lower(LocalPlayer.Name)
+	local myDispLower = string.lower(LocalPlayer.DisplayName)
+
+	for _, ev in ipairs(events) do
+		if ev.actor == myLower or ev.actor == myDispLower then
+			table.insert(myItems, ev.item)
+		else
+			table.insert(theirItems, ev.item)
+		end
+	end
+
+	local totalSlots = mySlots + theirSlots
+	local totalNamed = #myItems + #theirItems
+	local countLine = string.format("Слотов: Ты %d | Он %d | Имен: %d (%s)", mySlots, theirSlots, totalNamed, DB_STATUS)
+
+	if totalSlots == 0 and totalNamed == 0 then
+		return "Трейд открыт (ожидание петов...)\n" .. countLine, Color3.fromRGB(255, 200, 60)
+	end
+
+	if totalNamed == 0 then
+		return "Предметы в слотах без текста\n" .. countLine, Color3.fromRGB(255, 200, 60)
+	end
+
+	local myVal, myUnknown = sumItems(myItems)
+	local theirVal, theirUnknown = sumItems(theirItems)
+	local unknownCount = #myUnknown + #theirUnknown
+	local infoLine = string.format("Ты: %s | Он: %s", formatNum(myVal), formatNum(theirVal))
+
+	if unknownCount > 0 then
+		local firstUnknown = myUnknown[1] or theirUnknown[1] or "?"
+		return string.format(
+			"⚠️ Нет в базе (%d шт.): %s\n%s\n%s",
+			unknownCount,
+			firstUnknown,
+			infoLine,
+			countLine
+		), Color3.fromRGB(255, 165, 0)
+	end
+
+	local diff = theirVal - myVal
+	if theirVal > myVal then
+		return string.format("Трейд: В ОКУПЕ (+%s)\n%s\n%s", formatNum(diff), infoLine, countLine), Color3.fromRGB(0, 255, 127)
+	elseif math.abs(diff) < 0.0001 then
+		return string.format("Трейд: В НОЛЬ (0.0)\n%s\n%s", infoLine, countLine), Color3.fromRGB(255, 215, 0)
+	else
+		return string.format("Трейд: НЕ в окупе (%s)\n%s\n%s", formatNum(diff), infoLine, countLine), Color3.fromRGB(255, 85, 85)
+	end
 end
 
 task.spawn(function()
 	while screenGui and screenGui.Parent do
-		local ok, text, color = pcall(scanSlotsDeep)
+		local ok, text, color = pcall(checkTrade)
 		if ok then
 			updateUI(text, color)
 		else
-			updateUI("Ошибка сканера\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
+			updateUI("Ошибка чтения трейда\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
 		end
 		task.wait(0.5)
 	end
