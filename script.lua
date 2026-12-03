@@ -303,4 +303,197 @@ local function extractSlotItemName(slot)
 	if lowerSlotName ~= ""
 		and not string.match(lowerSlotName, "^item%d*$")
 		and not string.match(lowerSlotName, "^slot%d*$")
-		and not string.match(lowerSlotName, "^
+		and not string.match(lowerSlotName, "^pet%d*$")
+		and lowerSlotName ~= "slots"
+		and lowerSlotName ~= "frame"
+		and lowerSlotName ~= "imagebutton"
+		and lowerSlotName ~= "imagelabel"
+		and lowerSlotName ~= "textlabel"
+	then
+		return trim(slot.Name)
+	end
+
+	-- 3. Иначе берём первый осмысленный TextLabel (не "+", не "..." и не метку M/N/F/R)
+	for _, child in ipairs(slot:GetDescendants()) do
+		if child:IsA("TextLabel") and child.Visible then
+			local cleaned = trim(child.Text)
+			local upper = string.upper(cleaned)
+			if not isPlaceholderText(cleaned) and #cleaned > 1
+				and upper ~= "M" and upper ~= "N" and upper ~= "F" and upper ~= "R"
+				and upper ~= "MEGA" and upper ~= "NEON" and upper ~= "FLY" and upper ~= "RIDE"
+			then
+				return cleaned
+			end
+		end
+	end
+
+	return nil
+end
+
+local function getItemValue(rawName, container)
+	if not rawName or rawName == "" then
+		return 0, false
+	end
+
+	local cleanName = string.lower(trim(rawName))
+	local baseValue = VALUES[cleanName]
+	if not baseValue then
+		return 0, false
+	end
+
+	local multiplier = 1
+	local bonus = 0
+	for _, desc in ipairs(container:GetDescendants()) do
+		if desc:IsA("TextLabel") and desc.Visible then
+			local tag = string.upper(trim(desc.Text))
+			if tag == "M" or tag == "MEGA" then
+				multiplier = math.max(multiplier, 14)
+			elseif tag == "N" or tag == "NEON" then
+				multiplier = math.max(multiplier, 3.8)
+			elseif tag == "F" or tag == "FLY" then
+				bonus = math.max(bonus, 1.5)
+			elseif tag == "R" or tag == "RIDE" then
+				bonus = math.max(bonus, 1.0)
+			end
+		end
+	end
+
+	return baseValue * multiplier + bonus, true
+end
+
+local function collectCandidateSlots(sideContainer)
+	if not sideContainer then
+		return {}
+	end
+
+	local slotsParent = sideContainer:FindFirstChild("Slots", true) or sideContainer
+	local candidates = {}
+
+	for _, child in ipairs(slotsParent:GetChildren()) do
+		if child:IsA("GuiObject") and child.Visible then
+			local n = string.lower(child.Name)
+			if n ~= "uilistlayout" and n ~= "uigridlayout" and n ~= "uipadding" and n ~= "uicorner" and n ~= "uistroke" then
+				table.insert(candidates, child)
+			end
+		end
+	end
+
+	return candidates
+end
+
+local function calculateSideValue(sideContainer)
+	if not sideContainer then
+		return 0, 0, 0, {}
+	end
+
+	local candidates = collectCandidateSlots(sideContainer)
+	local total = 0
+	local knownCount = 0
+	local detectedCount = 0
+	local unknownItems = {}
+
+	for _, slot in ipairs(candidates) do
+		if isSlotOccupied(slot) then
+			detectedCount += 1
+			local itemName = extractSlotItemName(slot)
+			if itemName then
+				local val, isKnown = getItemValue(itemName, slot)
+				if isKnown then
+					total += val
+					knownCount += 1
+				else
+					table.insert(unknownItems, itemName)
+				end
+			else
+				table.insert(unknownItems, slot.Name)
+			end
+		end
+	end
+
+	return total, knownCount, detectedCount, unknownItems
+end
+
+local function findOfferContainers(tradeFrame)
+	local myOffer, theirOffer
+	local centerX = tradeFrame.AbsolutePosition.X + tradeFrame.AbsoluteSize.X * 0.5
+
+	for _, desc in ipairs(tradeFrame:GetDescendants()) do
+		if desc:IsA("GuiObject") and desc.Visible then
+			local n = string.lower(desc.Name)
+			if not myOffer and (string.find(n, "myoffer") or string.find(n, "sender") or string.find(n, "player1") or string.find(n, "youroffer")) then
+				myOffer = desc
+			elseif not theirOffer and (string.find(n, "partneroffer") or string.find(n, "recipient") or string.find(n, "player2") or string.find(n, "theiroffer")) then
+				theirOffer = desc
+			end
+		end
+	end
+
+	-- Запасной вариант: два контейнера "Slots" слева и справа от центра окна трейда
+	if not myOffer or not theirOffer then
+		for _, desc in ipairs(tradeFrame:GetDescendants()) do
+			if desc:IsA("GuiObject") and desc.Visible and string.lower(desc.Name) == "slots" then
+				local midX = desc.AbsolutePosition.X + desc.AbsoluteSize.X * 0.5
+				if midX < centerX and not myOffer then
+					myOffer = desc.Parent
+				elseif midX >= centerX and not theirOffer then
+					theirOffer = desc.Parent
+				end
+			end
+		end
+	end
+
+	return myOffer, theirOffer
+end
+
+local function checkTrade()
+	local tradeFrame = getActiveTradeFrame()
+	if not tradeFrame then
+		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
+	end
+
+	local myOffer, theirOffer = findOfferContainers(tradeFrame)
+	local myVal, myKnown, myDetected, myUnknown = calculateSideValue(myOffer)
+	local theirVal, theirKnown, theirDetected, theirUnknown = calculateSideValue(theirOffer)
+
+	local totalDetected = myDetected + theirDetected
+	local totalUnknown = #myUnknown + #theirUnknown
+	local seenLine = string.format("Предметов: Ты %d | Он %d (%s)", myDetected, theirDetected, DB_STATUS)
+
+	if totalDetected == 0 then
+		return "Трейд открыт (ожидание петов...)\n" .. seenLine, Color3.fromRGB(255, 200, 60)
+	end
+
+	local diff = theirVal - myVal
+	local infoLine = string.format("Ты: %s | Он: %s", formatNum(myVal), formatNum(theirVal))
+
+	if totalUnknown > 0 then
+		local firstUnknown = myUnknown[1] or theirUnknown[1] or "?"
+		return string.format(
+			"⚠️ Нет в базе (%d шт.): %s\n%s\n%s",
+			totalUnknown,
+			firstUnknown,
+			infoLine,
+			seenLine
+		), Color3.fromRGB(255, 165, 0)
+	end
+
+	if theirVal > myVal then
+		return string.format("Трейд: В ОКУПЕ (+%s)\n%s\n%s", formatNum(diff), infoLine, seenLine), Color3.fromRGB(0, 255, 127)
+	elseif math.abs(diff) < 0.0001 then
+		return string.format("Трейд: В НОЛЬ (0.0)\n%s\n%s", infoLine, seenLine), Color3.fromRGB(255, 215, 0)
+	else
+		return string.format("Трейд: НЕ в окупе (%s)\n%s\n%s", formatNum(diff), infoLine, seenLine), Color3.fromRGB(255, 85, 85)
+	end
+end
+
+task.spawn(function()
+	while screenGui and screenGui.Parent do
+		local ok, text, color = pcall(checkTrade)
+		if ok then
+			updateUI(text, color)
+		else
+			updateUI("Ошибка чтения трейда\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
+		end
+		task.wait(0.5)
+	end
+end)
