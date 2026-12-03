@@ -11,41 +11,14 @@ end
 
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local VALUES = {
-	["bat dragon"] = 298,
-	["shadow dragon"] = 217,
-	["giraffe"] = 148,
-	["frost dragon"] = 100,
-	["owl"] = 78,
-	["parrot"] = 62,
-	["crow"] = 56,
-	["arctic reindeer"] = 18.0,
-	["cow"] = 10.5,
-	["turtle"] = 8.4,
-	["kangaroo"] = 6.5,
-	["strawberry shortcake bat dragon"] = 5.5,
-	["chocolate chip bat dragon"] = 5.0,
-	["unicorn"] = 1.5,
-	["dragon"] = 0.8,
-	["ride potion"] = 1.2,
-	["fly potion"] = 1.9,
-}
-
 local VALUES_URL = "https://raw.githubusercontent.com/kirillgorelov2018-cloud/robloxscrip/refs/heads/main/values.json?v=" .. tostring(os.time())
-local DB_STATUS = "База: резерв (17)"
+local DB_STATUS = "База: не загружена"
 
 local function trim(s)
 	if type(s) ~= "string" then
 		return ""
 	end
 	return string.gsub(s, "^%s*(.-)%s*$", "%1")
-end
-
-local function stripRichText(s)
-	if type(s) ~= "string" then
-		return ""
-	end
-	return trim(string.gsub(s, "<[^>]->", ""))
 end
 
 local function loadAllValues()
@@ -62,7 +35,6 @@ local function loadAllValues()
 			local count = 0
 			for petName, price in pairs(parsed) do
 				if type(petName) == "string" and type(price) == "number" then
-					VALUES[string.lower(trim(petName))] = price
 					count += 1
 				end
 			end
@@ -71,7 +43,7 @@ local function loadAllValues()
 		end
 	end
 
-	DB_STATUS = "База: ОШИБКА JSON (резерв)"
+	DB_STATUS = "База: ОШИБКА JSON"
 	return false
 end
 
@@ -93,7 +65,7 @@ screenGui.Parent = PlayerGui
 local statusFrame = Instance.new("Frame")
 statusFrame.Name = "StatusFrame"
 statusFrame.AnchorPoint = Vector2.new(0.5, 0)
-statusFrame.Size = UDim2.new(0, 360, 0, 84)
+statusFrame.Size = UDim2.new(0, 420, 0, 96)
 statusFrame.Position = UDim2.new(0.5, 0, 0, 16)
 statusFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 statusFrame.BorderSizePixel = 0
@@ -124,7 +96,7 @@ label.BackgroundTransparency = 1
 label.TextColor3 = Color3.fromRGB(255, 255, 255)
 label.TextSize = 13
 label.Font = Enum.Font.GothamBold
-label.Text = "Трейд: не активен\n" .. DB_STATUS
+label.Text = "Сканирую чат...\n" .. DB_STATUS
 label.TextXAlignment = Enum.TextXAlignment.Left
 label.TextYAlignment = Enum.TextYAlignment.Center
 label.Parent = statusFrame
@@ -185,7 +157,7 @@ local function updateUI(statusText, borderColor)
 	for line in string.gmatch(statusText .. "\n", "(.-)\n") do
 		lineCount += 1
 		local ok, bounds = pcall(function()
-			return TextService:GetTextSize(line, label.TextSize, label.Font, Vector2.new(1600, 140))
+			return TextService:GetTextSize(line, label.TextSize, label.Font, Vector2.new(1800, 180))
 		end)
 		local w = (ok and bounds and bounds.X) or (#line * 8)
 		if w > maxLineWidth then
@@ -193,177 +165,43 @@ local function updateUI(statusText, borderColor)
 		end
 	end
 
-	local height = math.max(44, lineCount * 18 + 14)
-	statusFrame.Size = UDim2.new(0, math.min(math.ceil(maxLineWidth) + 28, 980), 0, height)
+	local height = math.max(48, lineCount * 18 + 14)
+	statusFrame.Size = UDim2.new(0, math.min(math.ceil(maxLineWidth) + 28, 1100), 0, height)
 	border.Color = borderColor
 end
 
-local function formatNum(n)
-	local rounded = math.floor(n * 1000 + 0.5) / 1000
-	local s = string.format("%.3f", rounded)
-	s = string.gsub(s, "0+$", "")
-	s = string.gsub(s, "%.$", ".0")
-	return s
-end
-
-local function isTradeReallyActive()
-	local tradeApp = PlayerGui:FindFirstChild("TradeApp")
-	if not tradeApp or not tradeApp.Enabled then
-		return false
-	end
-	local frame = tradeApp:FindFirstChild("Frame")
-	if frame and frame:IsA("GuiObject") then
-		return frame.Visible
-	end
-	return false
-end
-
-local myItems = {}
-local theirItems = {}
-local seenEventKeys = {}
-local wasTradeOpen = false
-local lastChatEvent = "нет"
-
-local function resetTradeState()
-	myItems = {}
-	theirItems = {}
-	seenEventKeys = {}
-	lastChatEvent = "нет"
-end
-
-local function isMe(actor)
-	local low = string.lower(trim(actor))
-	return low == string.lower(LocalPlayer.Name) or low == string.lower(LocalPlayer.DisplayName)
-end
-
-local function processChatLine(rawLine, indexCounter)
-	local clean = stripRichText(rawLine)
-	if clean == "" or string.sub(clean, 1, 1) == "*" then
-		return
-	end
-
-	local actor, action, item = string.match(clean, "^([%w_%.%-]+)%s+(added|removed)%s+(.+)%.?$")
-	if actor and action and item then
-		local cleanActor = trim(actor)
-		local cleanItem = trim(item)
-		local key = tostring(indexCounter) .. ":" .. string.lower(cleanActor) .. ":" .. action .. ":" .. string.lower(cleanItem)
-		if not seenEventKeys[key] then
-			seenEventKeys[key] = true
-			lastChatEvent = cleanActor .. " " .. action .. " " .. cleanItem
-
-			local list = isMe(cleanActor) and myItems or theirItems
-			if action == "added" then
-				table.insert(list, cleanItem)
-			elseif action == "removed" then
-				for i = #list, 1, -1 do
-					if string.lower(list[i]) == string.lower(cleanItem) then
-						table.remove(list, i)
-						break
+local function inspectChatLines()
+	local matches = {}
+	for _, desc in ipairs(PlayerGui:GetDescendants()) do
+		if desc ~= statusFrame and desc ~= label and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
+			local raw = desc.Text
+			if type(raw) == "string" and raw ~= "" then
+				local noTags = string.gsub(raw, "<[^>]->", "")
+				local clean = string.gsub(noTags, "[%s]+", " ")
+				clean = trim(clean)
+				local low = string.lower(clean)
+				if string.find(low, "added", 1, true) or string.find(low, "removed", 1, true) or string.find(low, "camel", 1, true) then
+					local parentName = (desc.Parent and desc.Parent.Name) or "?"
+					if #matches < 3 then
+						table.insert(matches, parentName .. "." .. desc.Name .. ": " .. clean)
 					end
 				end
 			end
 		end
 	end
-end
 
-local function readTradeChat()
-	local idx = 0
-	for _, desc in ipairs(PlayerGui:GetDescendants()) do
-		if desc ~= statusFrame and desc ~= label and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
-			local txt = desc.Text
-			if type(txt) == "string" and txt ~= "" then
-				for part in string.gmatch(txt .. "\n", "(.-)\n") do
-					idx += 1
-					processChatLine(part, idx)
-				end
-			end
-		end
-	end
-end
-
-local function lookupPrice(rawName)
-	local cleaned = string.lower(trim(rawName))
-	if cleaned == "" then
-		return 0, false
-	end
-	if VALUES[cleaned] then
-		return VALUES[cleaned], true
-	end
-	if VALUES["mega neon " .. cleaned] then
-		return VALUES["mega neon " .. cleaned], true
-	end
-	if VALUES["neon " .. cleaned] then
-		return VALUES["neon " .. cleaned], true
-	end
-	return 0, false
-end
-
-local function sumItems(list)
-	local total = 0
-	local unknown = {}
-	for _, name in ipairs(list) do
-		local price, known = lookupPrice(name)
-		if known then
-			total += price
-		else
-			table.insert(unknown, name)
-		end
-	end
-	return total, unknown
-end
-
-local function checkTrade()
-	if not isTradeReallyActive() then
-		if wasTradeOpen then
-			wasTradeOpen = false
-			resetTradeState()
-		end
-		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
-	end
-
-	wasTradeOpen = true
-	readTradeChat()
-
-	local totalCount = #myItems + #theirItems
-	local countLine = string.format("По чату: Ты %d | Он %d (%s)", #myItems, #theirItems, DB_STATUS)
-
-	if totalCount == 0 then
-		return "Трейд открыт (ждём сообщения в чате...)\n" .. countLine, Color3.fromRGB(255, 200, 60)
-	end
-
-	local myVal, myUnknown = sumItems(myItems)
-	local theirVal, theirUnknown = sumItems(theirItems)
-	local unknownCount = #myUnknown + #theirUnknown
-	local infoLine = string.format("Ты: %s | Он: %s", formatNum(myVal), formatNum(theirVal))
-
-	if unknownCount > 0 then
-		local firstUnknown = myUnknown[1] or theirUnknown[1] or "?"
-		return string.format(
-			"⚠️ Нет в базе (%d шт.): %s\n%s\n%s",
-			unknownCount,
-			firstUnknown,
-			infoLine,
-			countLine
-		), Color3.fromRGB(255, 165, 0)
-	end
-
-	local diff = theirVal - myVal
-	if theirVal > myVal then
-		return string.format("Трейд: В ОКУПЕ (+%s)\n%s\n%s", formatNum(diff), infoLine, countLine), Color3.fromRGB(0, 255, 127)
-	elseif math.abs(diff) < 0.0001 then
-		return string.format("Трейд: В НОЛЬ (0.0)\n%s\n%s", infoLine, countLine), Color3.fromRGB(255, 215, 0)
-	else
-		return string.format("Трейд: НЕ в окупе (%s)\n%s\n%s", formatNum(diff), infoLine, countLine), Color3.fromRGB(255, 85, 85)
-	end
+	local line1 = "Найдено в GUI: " .. tostring(#matches)
+	local line2 = (#matches > 0 and table.concat(matches, " | ")) or "совпадений нет"
+	return line1 .. "\n" .. line2 .. "\n" .. DB_STATUS, Color3.fromRGB(255, 200, 60)
 end
 
 task.spawn(function()
 	while screenGui and screenGui.Parent do
-		local ok, text, color = pcall(checkTrade)
+		local ok, text, color = pcall(inspectChatLines)
 		if ok then
 			updateUI(text, color)
 		else
-			updateUI("Ошибка чтения чата\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
+			updateUI("Ошибка\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
 		end
 		task.wait(0.5)
 	end
