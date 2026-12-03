@@ -11,28 +11,8 @@ end
 
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local VALUES = {
-	["bat dragon"] = 298,
-	["shadow dragon"] = 217,
-	["giraffe"] = 148,
-	["frost dragon"] = 100,
-	["owl"] = 78,
-	["parrot"] = 62,
-	["crow"] = 56,
-	["arctic reindeer"] = 18.0,
-	["cow"] = 10.5,
-	["turtle"] = 8.4,
-	["kangaroo"] = 6.5,
-	["strawberry shortcake bat dragon"] = 5.5,
-	["chocolate chip bat dragon"] = 5.0,
-	["unicorn"] = 1.5,
-	["dragon"] = 0.8,
-	["ride potion"] = 1.2,
-	["fly potion"] = 1.9,
-}
-
 local VALUES_URL = "https://raw.githubusercontent.com/kirillgorelov2018-cloud/robloxscrip/refs/heads/main/values.json?v=" .. tostring(os.time())
-local DB_STATUS = "База: резерв (17)"
+local DB_STATUS = "База: не загружена"
 
 local function trim(s)
 	if type(s) ~= "string" then
@@ -55,7 +35,6 @@ local function loadAllValues()
 			local count = 0
 			for petName, price in pairs(parsed) do
 				if type(petName) == "string" and type(price) == "number" then
-					VALUES[string.lower(trim(petName))] = price
 					count += 1
 				end
 			end
@@ -64,7 +43,7 @@ local function loadAllValues()
 		end
 	end
 
-	DB_STATUS = "База: ОШИБКА JSON (резерв)"
+	DB_STATUS = "База: ОШИБКА JSON"
 	return false
 end
 
@@ -86,7 +65,7 @@ screenGui.Parent = PlayerGui
 local statusFrame = Instance.new("Frame")
 statusFrame.Name = "StatusFrame"
 statusFrame.AnchorPoint = Vector2.new(0.5, 0)
-statusFrame.Size = UDim2.new(0, 340, 0, 80)
+statusFrame.Size = UDim2.new(0, 380, 0, 84)
 statusFrame.Position = UDim2.new(0.5, 0, 0, 16)
 statusFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 statusFrame.BorderSizePixel = 0
@@ -187,16 +166,8 @@ local function updateUI(statusText, borderColor)
 	end
 
 	local height = math.max(44, lineCount * 18 + 14)
-	statusFrame.Size = UDim2.new(0, math.min(math.ceil(maxLineWidth) + 28, 960), 0, height)
+	statusFrame.Size = UDim2.new(0, math.min(math.ceil(maxLineWidth) + 28, 1000), 0, height)
 	border.Color = borderColor
-end
-
-local function formatNum(n)
-	local rounded = math.floor(n * 1000 + 0.5) / 1000
-	local s = string.format("%.3f", rounded)
-	s = string.gsub(s, "0+$", "")
-	s = string.gsub(s, "%.$", ".0")
-	return s
 end
 
 local function isGuiVisible(obj)
@@ -210,175 +181,31 @@ local function isGuiVisible(obj)
 	return true
 end
 
-local function getTradeFrame()
-	local tradeApp = PlayerGui:FindFirstChild("TradeApp")
-	if not tradeApp then
-		return nil
-	end
-	local frame = tradeApp:FindFirstChild("Frame")
-	if frame and frame:IsA("GuiObject") and isGuiVisible(frame) then
-		return frame
-	end
-	return nil
-end
-
-local function countBadgesOrSlots(tradeFrame)
-	local neg = tradeFrame:FindFirstChild("NegotiationFrame", true) or tradeFrame
-	local centerX = neg.AbsolutePosition.X + neg.AbsoluteSize.X * 0.5
-	local myBadges = 0
-	local theirBadges = 0
-	local seen = {}
-
-	for _, desc in ipairs(neg:GetDescendants()) do
-		if desc ~= statusFrame and desc ~= label and isGuiVisible(desc) then
-			if desc:IsA("TextLabel") or desc:IsA("TextButton") then
-				local t = string.upper(trim(desc.Text))
-				if t == "F" or t == "R" or t == "N" or t == "M" then
-					local gx = math.floor((desc.AbsolutePosition.X + desc.AbsoluteSize.X * 0.5) / 24)
-					local gy = math.floor((desc.AbsolutePosition.Y + desc.AbsoluteSize.Y * 0.5) / 24)
-					local key = tostring(gx) .. ":" .. tostring(gy)
-					if not seen[key] then
-						seen[key] = true
-						local midX = desc.AbsolutePosition.X + desc.AbsoluteSize.X * 0.5
-						if midX < centerX then
-							myBadges += 1
-						else
-							theirBadges += 1
-						end
-					end
-				end
-			end
-		end
-	end
-
-	return myBadges, theirBadges
-end
-
-local seenMessages = {}
-local mySessionItems = {}
-local theirSessionItems = {}
-local wasTradeActive = false
-
-local function resetSession()
-	seenMessages = {}
-	mySessionItems = {}
-	theirSessionItems = {}
-end
-
-local function processGlobalTradeLogs()
+local function dumpAddedText()
+	local hits = {}
 	for _, desc in ipairs(PlayerGui:GetDescendants()) do
 		if desc ~= statusFrame and desc ~= label and isGuiVisible(desc) and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
-			local txt = trim(desc.Text)
-			if txt ~= "" and not seenMessages[txt] then
-				local actor, action, item = string.match(txt, "^(.-)%s+(added|removed)%s+(.+)%.?$")
-				if actor and action and item then
-					seenMessages[txt] = true
-					local cleanActor = string.lower(trim(actor))
-					local cleanItem = trim(item)
-					local isMe = (cleanActor == string.lower(LocalPlayer.Name)) or (cleanActor == string.lower(LocalPlayer.DisplayName))
-					local targetList = isMe and mySessionItems or theirSessionItems
-
-					if action == "added" then
-						table.insert(targetList, cleanItem)
-					elseif action == "removed" then
-						for i = #targetList, 1, -1 do
-							if string.lower(targetList[i]) == string.lower(cleanItem) then
-								table.remove(targetList, i)
-								break
-							end
-						end
-					end
+			local t = trim(desc.Text)
+			local low = string.lower(t)
+			if string.find(low, "added", 1, true) or string.find(low, "removed", 1, true) or string.find(low, "elk", 1, true) or string.find(low, "camel", 1, true) then
+				if #hits < 4 then
+					table.insert(hits, desc.Name .. "=" .. t)
 				end
 			end
 		end
 	end
-end
 
-local function lookupPrice(rawName)
-	local cleaned = string.lower(trim(rawName))
-	if cleaned == "" then
-		return 0, false
-	end
-	if VALUES[cleaned] then
-		return VALUES[cleaned], true
-	end
-	if VALUES["mega neon " .. cleaned] then
-		return VALUES["mega neon " .. cleaned], true
-	end
-	if VALUES["neon " .. cleaned] then
-		return VALUES["neon " .. cleaned], true
-	end
-	return 0, false
-end
-
-local function sumItems(list)
-	local total = 0
-	local unknown = {}
-	for _, name in ipairs(list) do
-		local price, known = lookupPrice(name)
-		if known then
-			total += price
-		else
-			table.insert(unknown, name)
-		end
-	end
-	return total, unknown
-end
-
-local function checkTrade()
-	local frame = getTradeFrame()
-	if not frame then
-		if wasTradeActive then
-			wasTradeActive = false
-			resetSession()
-		end
-		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
-	end
-
-	wasTradeActive = true
-	processGlobalTradeLogs()
-
-	local myBadges, theirBadges = countBadgesOrSlots(frame)
-	local totalLogged = #mySessionItems + #theirSessionItems
-	local countLine = string.format("Метки F/R/N/M: Ты %d | Он %d | Логов: %d (%s)", myBadges, theirBadges, totalLogged, DB_STATUS)
-
-	if totalLogged == 0 then
-		return "Трейд открыт (ожидание петов...)\n" .. countLine, Color3.fromRGB(255, 200, 60)
-	end
-
-	local myVal, myUnknown = sumItems(mySessionItems)
-	local theirVal, theirUnknown = sumItems(theirSessionItems)
-	local unknownCount = #myUnknown + #theirUnknown
-	local infoLine = string.format("Ты: %s | Он: %s", formatNum(myVal), formatNum(theirVal))
-
-	if unknownCount > 0 then
-		local firstUnknown = myUnknown[1] or theirUnknown[1] or "?"
-		return string.format(
-			"⚠️ Нет в базе (%d шт.): %s\n%s\n%s",
-			unknownCount,
-			firstUnknown,
-			infoLine,
-			countLine
-		), Color3.fromRGB(255, 165, 0)
-	end
-
-	local diff = theirVal - myVal
-	if theirVal > myVal then
-		return string.format("Трейд: В ОКУПЕ (+%s)\n%s\n%s", formatNum(diff), infoLine, countLine), Color3.fromRGB(0, 255, 127)
-	elseif math.abs(diff) < 0.0001 then
-		return string.format("Трейд: В НОЛЬ (0.0)\n%s\n%s", infoLine, countLine), Color3.fromRGB(255, 215, 0)
-	else
-		return string.format("Трейд: НЕ в окупе (%s)\n%s\n%s", formatNum(diff), infoLine, countLine), Color3.fromRGB(255, 85, 85)
-	end
+	local line1 = "Hits: " .. ((#hits > 0 and table.concat(hits, " | ")) or "нет")
+	return line1 .. "\n" .. DB_STATUS, Color3.fromRGB(255, 200, 60)
 end
 
 task.spawn(function()
 	while screenGui and screenGui.Parent do
-		local ok, text, color = pcall(checkTrade)
+		local ok, text, color = pcall(dumpAddedText)
 		if ok then
 			updateUI(text, color)
 		else
-			updateUI("Ошибка чтения трейда\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
+			updateUI("Ошибка поиска\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
 		end
 		task.wait(0.5)
 	end
