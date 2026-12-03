@@ -41,6 +41,14 @@ local function trim(s)
 	return string.gsub(s, "^%s*(.-)%s*$", "%1")
 end
 
+local function stripRichText(s)
+	if type(s) ~= "string" then
+		return ""
+	end
+	local noTags = string.gsub(s, "<[^>]->", "")
+	return trim(noTags)
+end
+
 local function loadAllValues()
 	local ok, rawData = pcall(function()
 		return game:HttpGet(VALUES_URL)
@@ -86,7 +94,7 @@ screenGui.Parent = PlayerGui
 local statusFrame = Instance.new("Frame")
 statusFrame.Name = "StatusFrame"
 statusFrame.AnchorPoint = Vector2.new(0.5, 0)
-statusFrame.Size = UDim2.new(0, 360, 0, 84)
+statusFrame.Size = UDim2.new(0, 380, 0, 90)
 statusFrame.Position = UDim2.new(0.5, 0, 0, 16)
 statusFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 statusFrame.BorderSizePixel = 0
@@ -187,7 +195,7 @@ local function updateUI(statusText, borderColor)
 	end
 
 	local height = math.max(44, lineCount * 18 + 14)
-	statusFrame.Size = UDim2.new(0, math.min(math.ceil(maxLineWidth) + 28, 980), 0, height)
+	statusFrame.Size = UDim2.new(0, math.min(math.ceil(maxLineWidth) + 28, 1000), 0, height)
 	border.Color = borderColor
 end
 
@@ -199,40 +207,33 @@ local function formatNum(n)
 	return s
 end
 
-local function isGuiVisible(obj)
-	local cur = obj
-	while cur and cur ~= PlayerGui do
-		if cur:IsA("GuiObject") and not cur.Visible then
-			return false
-		end
-		cur = cur.Parent
-	end
-	return true
-end
-
-local function getTradeFrame()
+local function isTradeOpen()
 	local tradeApp = PlayerGui:FindFirstChild("TradeApp")
 	if not tradeApp then
-		return nil
+		return false
+	end
+	for _, desc in ipairs(tradeApp:GetDescendants()) do
+		if desc:IsA("GuiObject") and desc.Visible then
+			if desc.Name == "NegotiationFrame" or desc.Name == "YouFrame" or desc.Name == "PartnerFrame" or desc.Name == "Chat" then
+				return true
+			end
+		end
 	end
 	local frame = tradeApp:FindFirstChild("Frame")
-	if frame and frame:IsA("GuiObject") and isGuiVisible(frame) then
-		return frame
-	end
-	return nil
+	return frame ~= nil and frame:IsA("GuiObject") and frame.Visible
 end
 
-local seenMessages = {}
 local mySessionItems = {}
 local theirSessionItems = {}
-local wasTradeActive = false
-local lastRawEvent = "нет"
+local processedLines = {}
+local wasActive = false
+local lastFoundLine = "нет"
 
 local function resetSession()
-	seenMessages = {}
 	mySessionItems = {}
 	theirSessionItems = {}
-	lastRawEvent = "нет"
+	processedLines = {}
+	lastFoundLine = "нет"
 end
 
 local function isMeActor(actor)
@@ -240,31 +241,45 @@ local function isMeActor(actor)
 	return low == string.lower(LocalPlayer.Name) or low == string.lower(LocalPlayer.DisplayName)
 end
 
-local function syncEventsFromGui()
+local function handleLine(rawText)
+	local clean = stripRichText(rawText)
+	if clean == "" or string.sub(clean, 1, 1) == "*" then
+		return
+	end
+
+	-- Ищем строки формата "<Игрок> added <Предмет>." или "<Игрок> removed <Предмет>."
+	local actor, action, item = string.match(clean, "^([%w_%.%-]+)%s+(added|removed)%s+(.+)%.?$")
+	if actor and action and item then
+		local cleanActor = trim(actor)
+		local cleanItem = trim(item)
+		local lineKey = string.lower(cleanActor) .. "|" .. action .. "|" .. string.lower(cleanItem)
+		if not processedLines[lineKey] then
+			processedLines[lineKey] = true
+			lastFoundLine = cleanActor .. " " .. action .. " " .. cleanItem
+
+			local targetList = isMeActor(cleanActor) and mySessionItems or theirSessionItems
+			if action == "added" then
+				table.insert(targetList, cleanItem)
+			elseif action == "removed" then
+				for i = #targetList, 1, -1 do
+					if string.lower(targetList[i]) == string.lower(cleanItem) then
+						table.remove(targetList, i)
+						break
+					end
+				end
+			end
+		end
+	end
+end
+
+local function scanAllTexts()
 	for _, desc in ipairs(PlayerGui:GetDescendants()) do
 		if desc ~= statusFrame and desc ~= label and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
-			local txt = trim(desc.Text)
-			if txt ~= "" and string.find(string.lower(txt), " added ", 1, true) or string.find(string.lower(txt), " removed ", 1, true) then
-				lastRawEvent = txt
-				local actor, action, item = string.match(txt, "^(.-)%s+(added|removed)%s+(.+)%.?$")
-				if actor and action and item then
-					local cleanActor = trim(actor)
-					local cleanItem = trim(item)
-					local sig = string.lower(cleanActor) .. "|" .. action .. "|" .. string.lower(cleanItem)
-					if not seenMessages[sig] then
-						seenMessages[sig] = true
-						local targetList = isMeActor(cleanActor) and mySessionItems or theirSessionItems
-						if action == "added" then
-							table.insert(targetList, cleanItem)
-						elseif action == "removed" then
-							for i = #targetList, 1, -1 do
-								if string.lower(targetList[i]) == string.lower(cleanItem) then
-									table.remove(targetList, i)
-									break
-								end
-							end
-						end
-					end
+			local txt = desc.Text
+			if type(txt) == "string" and txt ~= "" then
+				-- Разбиваем по переносам строк, если в одном лейбле сразу несколько сообщений чата
+				for part in string.gmatch(txt .. "\n", "(.-)\n") do
+					handleLine(part)
 				end
 			end
 		end
@@ -303,23 +318,22 @@ local function sumItems(list)
 end
 
 local function checkTrade()
-	local frame = getTradeFrame()
-	if not frame then
-		if wasTradeActive then
-			wasTradeActive = false
+	if not isTradeOpen() then
+		if wasActive then
+			wasActive = false
 			resetSession()
 		end
 		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
 	end
 
-	wasTradeActive = true
-	syncEventsFromGui()
+	wasActive = true
+	scanAllTexts()
 
-	local totalFound = #mySessionItems + #theirSessionItems
-	local countLine = string.format("Найдено: Ты %d | Он %d (%s)", #mySessionItems, #theirSessionItems, DB_STATUS)
+	local totalItems = #mySessionItems + #theirSessionItems
+	local countLine = string.format("Предметов: Ты %d | Он %d (%s)", #mySessionItems, #theirSessionItems, DB_STATUS)
 
-	if totalFound == 0 then
-		return "Трейд открыт (ожидание петов...)\nСобытие: " .. lastRawEvent .. "\n" .. countLine, Color3.fromRGB(255, 200, 60)
+	if totalItems == 0 then
+		return "Трейд открыт (ожидание петов...)\nЛог: " .. lastFoundLine .. "\n" .. countLine, Color3.fromRGB(255, 200, 60)
 	end
 
 	local myVal, myUnknown = sumItems(mySessionItems)
