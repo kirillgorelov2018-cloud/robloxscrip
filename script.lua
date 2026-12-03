@@ -11,7 +11,6 @@ end
 
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local VALUES = {}
 local VALUES_URL = "https://raw.githubusercontent.com/kirillgorelov2018-cloud/robloxscrip/refs/heads/main/values.json?v=" .. tostring(os.time())
 local DB_STATUS = "База: не загружена"
 
@@ -36,7 +35,6 @@ local function loadAllValues()
 			local count = 0
 			for petName, price in pairs(parsed) do
 				if type(petName) == "string" and type(price) == "number" then
-					VALUES[string.lower(trim(petName))] = price
 					count += 1
 				end
 			end
