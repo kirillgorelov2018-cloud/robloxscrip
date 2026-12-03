@@ -206,9 +206,9 @@ local function formatNum(n)
 	return s
 end
 
-local function isTradeWindowVisible()
+local function isTradeReallyActive()
 	local tradeApp = PlayerGui:FindFirstChild("TradeApp")
-	if not tradeApp then
+	if not tradeApp or not tradeApp.Enabled then
 		return false
 	end
 	local frame = tradeApp:FindFirstChild("Frame")
@@ -313,7 +313,7 @@ local function sumItems(list)
 end
 
 local function checkTrade()
-	if not isTradeWindowVisible() then
+	if not isTradeReallyActive() then
 		if wasTradeOpen then
 			wasTradeOpen = false
 			resetTradeState()
