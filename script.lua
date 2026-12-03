@@ -46,10 +46,9 @@ local function normalizeText(s)
 		return ""
 	end
 	local noTags = string.gsub(s, "<[^>]->", "")
-	-- Заменяем UTF-8 неразрывный пробел (C2 A0) на обычный пробел
 	noTags = string.gsub(noTags, "\194\160", " ")
-	local clean = string.gsub(noTags, "[%s]+", " ")
-	return trim(clean)
+	noTags = string.gsub(noTags, "\r", "\n")
+	return noTags
 end
 
 local function loadAllValues()
@@ -97,7 +96,7 @@ screenGui.Parent = PlayerGui
 local statusFrame = Instance.new("Frame")
 statusFrame.Name = "StatusFrame"
 statusFrame.AnchorPoint = Vector2.new(0.5, 0)
-statusFrame.Size = UDim2.new(0, 400, 0, 92)
+statusFrame.Size = UDim2.new(0, 420, 0, 94)
 statusFrame.Position = UDim2.new(0.5, 0, 0, 16)
 statusFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
 statusFrame.BorderSizePixel = 0
@@ -220,13 +219,15 @@ local myItems = {}
 local theirItems = {}
 local seenSigs = {}
 local wasOpen = false
-local lastMatchedLine = "нет"
+local sampleLine = "нет"
+local totalEventLines = 0
 
 local function resetSession()
 	myItems = {}
 	theirItems = {}
 	seenSigs = {}
-	lastMatchedLine = "нет"
+	sampleLine = "нет"
+	totalEventLines = 0
 end
 
 local function isMe(actor)
@@ -234,42 +235,51 @@ local function isMe(actor)
 	return low == string.lower(LocalPlayer.Name) or low == string.lower(LocalPlayer.DisplayName)
 end
 
-local function extractAction(clean)
+local function extractEventFromLine(rawLine)
+	local clean = trim(string.gsub(rawLine, "%s+", " "))
 	if clean == "" or string.sub(clean, 1, 1) == "*" then
 		return nil
 	end
-	local low = string.lower(clean)
-	if not (string.find(low, "%f[%a]added%f[%A]") or string.find(low, "%f[%a]removed%f[%A]")) then
-		return nil
+
+	local beforeAdded, itemAdded = string.match(clean, "^(.-)%s+added%s+([^%.]+)%.?$")
+	if beforeAdded and itemAdded then
+		local actor = string.match(trim(beforeAdded), "([%w_%.%-]+)$") or trim(beforeAdded)
+		return trim(actor), "added", trim(itemAdded), clean
 	end
 
-	local actor, action, item = string.match(clean, "^(.-)%s+(added|removed)%s+(.+)%.?$")
-	if actor and action and item then
-		return trim(actor), action, trim(item)
+	local beforeRemoved, itemRemoved = string.match(clean, "^(.-)%s+removed%s+([^%.]+)%.?$")
+	if beforeRemoved and itemRemoved then
+		local actor = string.match(trim(beforeRemoved), "([%w_%.%-]+)$") or trim(beforeRemoved)
+		return trim(actor), "removed", trim(itemRemoved), clean
 	end
+
 	return nil
 end
 
 local function scanEvents()
+	totalEventLines = 0
 	for _, desc in ipairs(PlayerGui:GetDescendants()) do
 		if desc ~= statusFrame and desc ~= label and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
 			local raw = desc.Text
 			if type(raw) == "string" and raw ~= "" then
 				local norm = normalizeText(raw)
-				local actor, action, item = extractAction(norm)
-				if actor then
-					lastMatchedLine = actor .. " " .. action .. " " .. item
-					local sig = string.lower(actor) .. "|" .. action .. "|" .. string.lower(item)
-					if not seenSigs[sig] then
-						seenSigs[sig] = true
-						local target = isMe(actor) and myItems or theirItems
-						if action == "added" then
-							table.insert(target, item)
-						elseif action == "removed" then
-							for i = #target, 1, -1 do
-								if string.lower(target[i]) == string.lower(item) then
-									table.remove(target, i)
-									break
+				for part in string.gmatch(norm .. "\n", "(.-)\n") do
+					local actor, action, item, clean = extractEventFromLine(part)
+					if actor then
+						totalEventLines += 1
+						sampleLine = clean
+						local sig = string.lower(actor) .. "|" .. action .. "|" .. string.lower(item)
+						if not seenSigs[sig] then
+							seenSigs[sig] = true
+							local target = isMe(actor) and myItems or theirItems
+							if action == "added" then
+								table.insert(target, item)
+							elseif action == "removed" then
+								for i = #target, 1, -1 do
+									if string.lower(target[i]) == string.lower(item) then
+										table.remove(target, i)
+										break
+									end
 								end
 							end
 						end
@@ -334,9 +344,9 @@ local function checkTrade()
 	wasOpen = true
 	scanEvents()
 
-	local countLine = string.format("Предметов: Ты %d | Он %d (%s)", #myItems, #theirItems, DB_STATUS)
+	local countLine = string.format("Предметов: Ты %d | Он %d (Стр: %d | %s)", #myItems, #theirItems, totalEventLines, DB_STATUS)
 	if (#myItems + #theirItems) == 0 then
-		return "Трейд открыт (ожидание петов...)\nСтр: " .. lastMatchedLine .. "\n" .. countLine, Color3.fromRGB(255, 200, 60)
+		return "Трейд открыт (ожидание петов...)\nЛог: " .. sampleLine .. "\n" .. countLine, Color3.fromRGB(255, 200, 60)
 	end
 
 	local myVal, myUnknown = sumItems(myItems)
@@ -371,7 +381,7 @@ task.spawn(function()
 		if ok then
 			updateUI(text, color)
 		else
-			updateUI("Ошибка чтения чата\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
+			updateUI("Ошибка расчёта\n" .. DB_STATUS, Color3.fromRGB(255, 85, 85))
 		end
 		task.wait(0.5)
 	end
