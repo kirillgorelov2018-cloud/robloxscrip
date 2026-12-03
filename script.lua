@@ -11,7 +11,6 @@ end
 
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- Резервная база (сработает, если values.json недоступен)
 local VALUES = {
 	["bat dragon"] = 298,
 	["shadow dragon"] = 217,
@@ -223,51 +222,81 @@ local function getTradeFrame()
 	return nil
 end
 
-local UI_DECOR_IMAGES = {
-	["rbxassetid://2577067554"] = true, -- Foreground
-	["rbxassetid://17580133978"] = true, -- ProfileIcon
-	["rbxassetid://2577318741"] = true, -- MyOffer
-	["rbxassetid://2577263921"] = true, -- Glow
+local DECOR_IMAGES = {
+	["rbxassetid://2577067554"] = true,
+	["rbxassetid://17580133978"] = true,
+	["rbxassetid://2577318741"] = true,
+	["rbxassetid://2577263921"] = true,
 }
 
-local function isUiChromeName(name)
-	local n = string.lower(name)
-	return string.find(n, "profile", 1, true) ~= nil
-		or string.find(n, "foreground", 1, true) ~= nil
-		or string.find(n, "background", 1, true) ~= nil
-		or string.find(n, "glow", 1, true) ~= nil
-		or string.find(n, "lock", 1, true) ~= nil
-		or string.find(n, "plus", 1, true) ~= nil
-		or string.find(n, "add", 1, true) ~= nil
-		or string.find(n, "bell", 1, true) ~= nil
-		or string.find(n, "eye", 1, true) ~= nil
-		or string.find(n, "arrow", 1, true) ~= nil
-		or string.find(n, "tradeicon", 1, true) ~= nil
+local function countOccupiedSlots(sideFrame)
+	if not sideFrame then
+		return 0
+	end
+	local count = 0
+	local seenGrid = {}
+
+	for _, desc in ipairs(sideFrame:GetDescendants()) do
+		if desc ~= statusFrame and desc ~= label and isGuiVisible(desc) then
+			local hasPetVisual = false
+			if (desc:IsA("ImageLabel") or desc:IsA("ImageButton")) and desc.Image ~= "" and not DECOR_IMAGES[desc.Image] then
+				local lowName = string.lower(desc.Name)
+				if not string.find(lowName, "plus", 1, true) and not string.find(lowName, "add", 1, true) and not string.find(lowName, "bg", 1, true) then
+					hasPetVisual = true
+				end
+			elseif desc:IsA("ViewportFrame") then
+				hasPetVisual = true
+			end
+
+			if hasPetVisual then
+				local size = desc.AbsoluteSize
+				if size.X >= 20 and size.Y >= 20 then
+					local gx = math.floor((desc.AbsolutePosition.X + size.X * 0.5) / 12)
+					local gy = math.floor((desc.AbsolutePosition.Y + size.Y * 0.5) / 12)
+					local key = tostring(gx) .. ":" .. tostring(gy)
+					if not seenGrid[key] then
+						seenGrid[key] = true
+						count += 1
+					end
+				end
+			end
+		end
+	end
+
+	return count
 end
 
-local function countPetIconsBySide(tradeFrame)
-	local neg = tradeFrame:FindFirstChild("NegotiationFrame", true) or tradeFrame
-	local centerX = neg.AbsolutePosition.X + neg.AbsoluteSize.X * 0.5
-	local myCount = 0
-	local theirCount = 0
-	local seenPositions = {}
+local seenMessages = {}
+local mySessionItems = {}
+local theirSessionItems = {}
+local wasTradeActive = false
 
-	for _, desc in ipairs(neg:GetDescendants()) do
-		if desc ~= statusFrame and desc ~= label and isGuiVisible(desc) then
-			if (desc:IsA("ImageLabel") or desc:IsA("ImageButton")) and desc.Image ~= "" then
-				if not UI_DECOR_IMAGES[desc.Image] and not isUiChromeName(desc.Name) then
-					local size = desc.AbsoluteSize
-					if size.X >= 24 and size.Y >= 24 then
-						local px = math.floor((desc.AbsolutePosition.X + size.X * 0.5) / 10)
-						local py = math.floor((desc.AbsolutePosition.Y + size.Y * 0.5) / 10)
-						local key = tostring(px) .. ":" .. tostring(py)
-						if not seenPositions[key] then
-							seenPositions[key] = true
-							local midX = desc.AbsolutePosition.X + size.X * 0.5
-							if midX < centerX then
-								myCount += 1
-							else
-								theirCount += 1
+local function resetSession()
+	seenMessages = {}
+	mySessionItems = {}
+	theirSessionItems = {}
+end
+
+local function processTradeLogs(tradeFrame)
+	for _, desc in ipairs(tradeFrame:GetDescendants()) do
+		if desc ~= statusFrame and desc ~= label and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
+			local txt = trim(desc.Text)
+			if txt ~= "" and not seenMessages[txt] then
+				local actor, action, item = string.match(txt, "^(.-)%s+(added|removed)%s+(.+)%.?$")
+				if actor and action and item then
+					seenMessages[txt] = true
+					local cleanActor = string.lower(trim(actor))
+					local cleanItem = trim(item)
+					local isMe = (cleanActor == string.lower(LocalPlayer.Name)) or (cleanActor == string.lower(LocalPlayer.DisplayName))
+					local targetList = isMe and mySessionItems or theirSessionItems
+
+					if action == "added" then
+						table.insert(targetList, cleanItem)
+					elseif action == "removed" then
+						for i = #targetList, 1, -1 do
+							if string.lower(targetList[i]) == string.lower(cleanItem) then
+								table.remove(targetList, i)
+								break
 							end
 						end
 					end
@@ -275,8 +304,6 @@ local function countPetIconsBySide(tradeFrame)
 			end
 		end
 	end
-
-	return myCount, theirCount
 end
 
 local function lookupPrice(rawName)
@@ -296,23 +323,6 @@ local function lookupPrice(rawName)
 	return 0, false
 end
 
-local function collectAddedEvents(tradeFrame)
-	local events = {}
-	for _, desc in ipairs(tradeFrame:GetDescendants()) do
-		if desc ~= statusFrame and desc ~= label and isGuiVisible(desc) and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
-			local txt = trim(desc.Text)
-			local actor, item = string.match(txt, "^(.-)%s+added%s+(.+)%.?$")
-			if actor and item then
-				table.insert(events, {
-					actor = string.lower(trim(actor)),
-					item = trim(item),
-				})
-			end
-		end
-	end
-	return events
-end
-
 local function sumItems(list)
 	local total = 0
 	local unknown = {}
@@ -330,39 +340,35 @@ end
 local function checkTrade()
 	local frame = getTradeFrame()
 	if not frame then
+		if wasTradeActive then
+			wasTradeActive = false
+			resetSession()
+		end
 		return "Трейд: не активен\n" .. DB_STATUS, Color3.fromRGB(130, 130, 130)
 	end
 
-	local mySlots, theirSlots = countPetIconsBySide(frame)
-	local events = collectAddedEvents(frame)
+	wasTradeActive = true
+	processTradeLogs(frame)
 
-	local myItems = {}
-	local theirItems = {}
-	local myLower = string.lower(LocalPlayer.Name)
-	local myDispLower = string.lower(LocalPlayer.DisplayName)
-
-	for _, ev in ipairs(events) do
-		if ev.actor == myLower or ev.actor == myDispLower then
-			table.insert(myItems, ev.item)
-		else
-			table.insert(theirItems, ev.item)
-		end
-	end
+	local youFrame = frame:FindFirstChild("YouFrame", true)
+	local partnerFrame = frame:FindFirstChild("PartnerFrame", true)
+	local mySlots = countOccupiedSlots(youFrame)
+	local theirSlots = countOccupiedSlots(partnerFrame)
 
 	local totalSlots = mySlots + theirSlots
-	local totalNamed = #myItems + #theirItems
-	local countLine = string.format("Слотов: Ты %d | Он %d | Имен: %d (%s)", mySlots, theirSlots, totalNamed, DB_STATUS)
+	local totalLogged = #mySessionItems + #theirSessionItems
+	local countLine = string.format("Слотов: Ты %d | Он %d | Логов: %d (%s)", mySlots, theirSlots, totalLogged, DB_STATUS)
 
-	if totalSlots == 0 and totalNamed == 0 then
+	if totalSlots == 0 and totalLogged == 0 then
 		return "Трейд открыт (ожидание петов...)\n" .. countLine, Color3.fromRGB(255, 200, 60)
 	end
 
-	if totalNamed == 0 then
-		return "Слоты видны, ждём названия/логи\n" .. countLine, Color3.fromRGB(255, 200, 60)
+	if totalLogged == 0 then
+		return "Слоты заняты, ждём событие added...\n" .. countLine, Color3.fromRGB(255, 200, 60)
 	end
 
-	local myVal, myUnknown = sumItems(myItems)
-	local theirVal, theirUnknown = sumItems(theirItems)
+	local myVal, myUnknown = sumItems(mySessionItems)
+	local theirVal, theirUnknown = sumItems(theirSessionItems)
 	local unknownCount = #myUnknown + #theirUnknown
 	local infoLine = string.format("Ты: %s | Он: %s", formatNum(myVal), formatNum(theirVal))
 
