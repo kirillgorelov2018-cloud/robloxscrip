@@ -266,13 +266,13 @@ end
 
 local myItems = {}
 local theirItems = {}
-local seenSigs = {}
+local prevLogLines = {}
 local wasOpen = false
 
 local function resetSession()
 	myItems = {}
 	theirItems = {}
-	seenSigs = {}
+	prevLogLines = {}
 end
 
 local function isMe(actor)
@@ -301,7 +301,22 @@ local function extractEventFromLine(rawLine)
 	return nil
 end
 
-local function scanEvents()
+local function applyEvent(actor, action, item)
+	local target = isMe(actor) and myItems or theirItems
+	if action == "added" then
+		table.insert(target, item)
+	elseif action == "removed" then
+		for i = #target, 1, -1 do
+			if string.lower(target[i]) == string.lower(item) then
+				table.remove(target, i)
+				break
+			end
+		end
+	end
+end
+
+local function collectCurrentLogLines()
+	local lines = {}
 	for _, desc in ipairs(PlayerGui:GetDescendants()) do
 		if desc ~= statusFrame and desc ~= label and (desc:IsA("TextLabel") or desc:IsA("TextButton")) then
 			local raw = desc.Text
@@ -310,26 +325,49 @@ local function scanEvents()
 				for part in string.gmatch(norm .. "\n", "(.-)\n") do
 					local actor, action, item = extractEventFromLine(part)
 					if actor then
-						local sig = string.lower(actor) .. "|" .. action .. "|" .. string.lower(item)
-						if not seenSigs[sig] then
-							seenSigs[sig] = true
-							local target = isMe(actor) and myItems or theirItems
-							if action == "added" then
-								table.insert(target, item)
-							elseif action == "removed" then
-								for i = #target, 1, -1 do
-									if string.lower(target[i]) == string.lower(item) then
-										table.remove(target, i)
-										break
-									end
-								end
-							end
-						end
+						table.insert(lines, actor .. "|" .. action .. "|" .. item)
 					end
 				end
 			end
 		end
 	end
+	return lines
+end
+
+local function logsMatchPrefix(currentLines, oldLines)
+	if #currentLines < #oldLines then
+		return false
+	end
+	for i = 1, #oldLines do
+		if currentLines[i] ~= oldLines[i] then
+			return false
+		end
+	end
+	return true
+end
+
+local function scanEvents()
+	local currentLines = collectCurrentLogLines()
+
+	if logsMatchPrefix(currentLines, prevLogLines) then
+		for i = #prevLogLines + 1, #currentLines do
+			local actor, action, item = string.match(currentLines[i], "^(.-)|(.-)|(.+)$")
+			if actor and action and item then
+				applyEvent(actor, action, item)
+			end
+		end
+	else
+		myItems = {}
+		theirItems = {}
+		for i = 1, #currentLines do
+			local actor, action, item = string.match(currentLines[i], "^(.-)|(.-)|(.+)$")
+			if actor and action and item then
+				applyEvent(actor, action, item)
+			end
+		end
+	end
+
+	prevLogLines = currentLines
 end
 
 local function lookupPrice(rawName)
@@ -401,34 +439,32 @@ local function checkTrade()
 		#theirItems
 	)
 
+	local unknownNote = ""
 	if unknownCount > 0 then
 		local firstUnknown = myUnknown[1] or theirUnknown[1] or "?"
-		return string.format(
-			"<font color='#FBBF24'><b>Нет в базе: %s</b></font>\n%s",
-			firstUnknown,
-			totalsLine
-		), Color3.fromRGB(245, 158, 11)
+		if unknownCount == 1 then
+			unknownNote = string.format("  <font color='#FBBF24'>(нет в базе: %s)</font>", firstUnknown)
+		else
+			unknownNote = string.format("  <font color='#FBBF24'>(нет в базе: %s +%d)</font>", firstUnknown, unknownCount - 1)
+		end
 	end
 
 	local diff = theirVal - myVal
+	local topLine
+	local accent
+
 	if theirVal > myVal then
-		return string.format(
-			"<font color='#34D399'><b>В ОКУПЕ   +%s</b></font>\n%s",
-			formatNum(diff),
-			totalsLine
-		), Color3.fromRGB(16, 185, 129)
+		topLine = string.format("<font color='#34D399'><b>В ОКУПЕ   +%s</b></font>%s", formatNum(diff), unknownNote)
+		accent = (unknownCount > 0) and Color3.fromRGB(245, 158, 11) or Color3.fromRGB(16, 185, 129)
 	elseif math.abs(diff) < 0.0001 then
-		return string.format(
-			"<font color='#FACC15'><b>В НОЛЬ   0.0</b></font>\n%s",
-			totalsLine
-		), Color3.fromRGB(234, 179, 8)
+		topLine = string.format("<font color='#FACC15'><b>В НОЛЬ   0.0</b></font>%s", unknownNote)
+		accent = (unknownCount > 0) and Color3.fromRGB(245, 158, 11) or Color3.fromRGB(234, 179, 8)
 	else
-		return string.format(
-			"<font color='#F87171'><b>НЕ В ОКУПЕ   %s</b></font>\n%s",
-			formatNum(diff),
-			totalsLine
-		), Color3.fromRGB(239, 68, 68)
+		topLine = string.format("<font color='#F87171'><b>НЕ В ОКУПЕ   %s</b></font>%s", formatNum(diff), unknownNote)
+		accent = (unknownCount > 0) and Color3.fromRGB(245, 158, 11) or Color3.fromRGB(239, 68, 68)
 	end
+
+	return topLine .. "\n" .. totalsLine, accent
 end
 
 task.spawn(function()
