@@ -42,7 +42,8 @@ local EMPTY_SLOT_IMAGE_IDS = {
 	["2601369711"] = true,
 }
 
-local MAX_BADGE_WAIT = 0.4
+-- Короткое окно (сек) для допрорисовки бейджей при изменении состава
+local BADGE_GRACE_TIME = 0.35
 
 local function trim(s)
 	if type(s) ~= "string" then
@@ -272,13 +273,15 @@ local myItems = {}
 local theirItems = {}
 local prevLogLines = {}
 local wasOpen = false
-local lastItemChangeTime = 0
+local lastListSig = ""
+local lastListChangeTime = 0
 
 local function resetSession()
 	myItems = {}
 	theirItems = {}
 	prevLogLines = {}
-	lastItemChangeTime = 0
+	lastListSig = ""
+	lastListChangeTime = 0
 end
 
 local function isMe(actor)
@@ -315,13 +318,11 @@ local function applyEvent(actor, action, item)
 	end
 
 	if action == "added" then
-		lastItemChangeTime = os.clock()
 		table.insert(target, cleanItem)
 	elseif action == "removed" then
 		for i = #target, 1, -1 do
 			if string.lower(target[i]) == string.lower(cleanItem) then
 				table.remove(target, i)
-				lastItemChangeTime = os.clock()
 				break
 			end
 		end
@@ -542,7 +543,8 @@ end
 local function enrichSideItems(list, isMySide)
 	local slotPrefixes = scanTradeGridSlots(isMySide)
 	local out = {}
-	local anyBadgeFound = false
+	local slotCountMatches = (#slotPrefixes >= #list)
+	local anyPrefix = false
 
 	for idx, rawName in ipairs(list) do
 		local clean = trim(string.gsub(string.lower(trim(rawName)), "%s+", " "))
@@ -551,7 +553,7 @@ local function enrichSideItems(list, isMySide)
 
 		local pref = slotPrefixes[idx] or ""
 		if pref ~= "" then
-			anyBadgeFound = true
+			anyPrefix = true
 		end
 
 		local chosen = clean
@@ -565,7 +567,7 @@ local function enrichSideItems(list, isMySide)
 		table.insert(out, chosen)
 	end
 
-	return out, anyBadgeFound
+	return out, slotCountMatches, anyPrefix
 end
 
 local function lookupPrice(rawName)
@@ -608,15 +610,31 @@ local function checkTrade()
 	scanEvents()
 
 	if (#myItems + #theirItems) == 0 then
+		lastListSig = ""
 		return "<font color='#FDE68A'><b>Трейд открыт</b></font>" .. dbTag .. "\n<font color='#CBD5E1'>Ожидание предметов...</font>", Color3.fromRGB(245, 158, 11)
 	end
 
-	local enrichedMy, myBadges = enrichSideItems(myItems, true)
-	local enrichedTheir, theirBadges = enrichSideItems(theirItems, false)
-	local anyBadges = myBadges or theirBadges
+	local listParts = {}
+	for _, x in ipairs(myItems) do table.insert(listParts, "M:" .. string.lower(x)) end
+	for _, x in ipairs(theirItems) do table.insert(listParts, "T:" .. string.lower(x)) end
+	local listSig = table.concat(listParts, ";")
 
-	if not anyBadges and (os.clock() - lastItemChangeTime) < MAX_BADGE_WAIT then
-		return "<font color='#FDE68A'><b>Трейд открыт</b></font>" .. dbTag .. "\n<font color='#CBD5E1'>Проверка статусов...</font>", Color3.fromRGB(245, 158, 11)
+	local now = os.clock()
+	if listSig ~= lastListSig then
+		lastListSig = listSig
+		lastListChangeTime = now
+	end
+
+	local enrichedMy, mySlotsReady, myAnyPrefix = enrichSideItems(myItems, true)
+	local enrichedTheir, theirSlotsReady, theirAnyPrefix = enrichSideItems(theirItems, false)
+
+	local slotsReady = mySlotsReady and theirSlotsReady
+	local hasAnyPrefix = myAnyPrefix or theirAnyPrefix
+
+	-- Если список предметов только что изменился и слоты/бейджи ещё не успели прорисоваться,
+	-- ждём короткое окно BADGE_GRACE_TIME, но выходим сразу, как только слоты/бейджи готовы
+	if (not slotsReady or (not hasAnyPrefix and (now - lastListChangeTime) < BADGE_GRACE_TIME)) and (now - lastListChangeTime) < BADGE_GRACE_TIME then
+		return "<font color='#FDE68A'><b>Трейд открыт</b></font>" .. dbTag .. "\n<font color='#CBD5E1'>Проверка слотов...</font>", Color3.fromRGB(245, 158, 11)
 	end
 
 	local myVal, myUnknown = sumItems(enrichedMy)
@@ -667,6 +685,6 @@ task.spawn(function()
 		else
 			updateUI("<font color='#F87171'><b>Ошибка обновления</b></font>", Color3.fromRGB(239, 68, 68))
 		end
-		task.wait(0.15)
+		task.wait(0.12)
 	end
 end)
